@@ -14,6 +14,24 @@ import '../../utils/file_download_helper.dart';
 class LeaveManagementView extends StatefulWidget {
   const LeaveManagementView({super.key});
 
+  /// Expose leave details modal for centralized notification cards
+  static void showLeaveDetailsModal(
+      BuildContext context, LeaveRequest leave, HRProvider hrProvider) {
+    _LeaveManagementViewState.showLeaveDetailsModalStatic(context, leave, hrProvider);
+  }
+
+  /// Expose approval dialog for centralized notification cards
+  static void showApproveDialog(
+      BuildContext context, LeaveRequest leave, HRProvider hrProvider) {
+    _LeaveManagementViewState.showApproveDialogStatic(context, leave, hrProvider);
+  }
+
+  /// Expose rejection dialog for centralized notification cards
+  static void showRejectDialog(
+      BuildContext context, LeaveRequest leave, HRProvider hrProvider) {
+    _LeaveManagementViewState.showRejectDialogStatic(context, leave, hrProvider);
+  }
+
   @override
   State<LeaveManagementView> createState() => _LeaveManagementViewState();
 }
@@ -1150,6 +1168,11 @@ class _LeaveManagementViewState extends State<LeaveManagementView> {
   // --- Leave Request Details & Medical Proof Modal ---
   void _showLeaveDetailsModal(
       BuildContext context, LeaveRequest leave, HRProvider hrProvider) {
+    showLeaveDetailsModalStatic(context, leave, hrProvider);
+  }
+
+  static void showLeaveDetailsModalStatic(
+      BuildContext context, LeaveRequest leave, HRProvider hrProvider) {
     showDialog(
       context: context,
       builder: (dialogCtx) => Dialog(
@@ -1662,7 +1685,7 @@ class _LeaveManagementViewState extends State<LeaveManagementView> {
                   ),
                   const SizedBox(height: 8),
                   if (leave.hasMedicalProof)
-                    _buildMedicalProofViewer(context, leave)
+                    buildMedicalProofViewerStatic(context, leave)
                   else
                     Container(
                       width: double.infinity,
@@ -1711,7 +1734,7 @@ class _LeaveManagementViewState extends State<LeaveManagementView> {
                     ],
                   ),
                   const SizedBox(height: 8),
-                  _buildMedicalProofViewer(context, leave),
+                  buildMedicalProofViewerStatic(context, leave),
                 ],
 
                 const SizedBox(height: 16),
@@ -1775,7 +1798,7 @@ class _LeaveManagementViewState extends State<LeaveManagementView> {
                               ? null
                               : () {
                                   Navigator.pop(dialogCtx);
-                                  _showRejectDialog(context, leave, hrProvider);
+                                  showRejectDialogStatic(context, leave, hrProvider);
                                 },
                           icon: const Icon(Icons.close_rounded,
                               size: 15, color: Color(0xFFF43F5E)),
@@ -1808,7 +1831,7 @@ class _LeaveManagementViewState extends State<LeaveManagementView> {
                               ? null
                               : () {
                                   Navigator.pop(dialogCtx);
-                                  _showApproveDialog(
+                                  showApproveDialogStatic(
                                       context, leave, hrProvider);
                                 },
                           icon: const Icon(Icons.check_rounded,
@@ -1908,7 +1931,7 @@ class _LeaveManagementViewState extends State<LeaveManagementView> {
     );
   }
 
-  Widget _buildMedicalProofViewer(BuildContext context, LeaveRequest leave) {
+  static Widget buildMedicalProofViewerStatic(BuildContext context, LeaveRequest leave) {
     final fileName = leave.medicalProofFileName ?? 'medical_certificate.jpg';
     final isPdf = leave.medicalProofFileType == 'application/pdf' ||
         fileName.endsWith('.pdf');
@@ -2012,7 +2035,7 @@ class _LeaveManagementViewState extends State<LeaveManagementView> {
     );
   }
 
-  void _showDocumentViewerDialog(BuildContext context,
+  static void _showDocumentViewerDialog(BuildContext context,
       {required String title,
       required bool isPdf,
       required LeaveRequest leave}) {
@@ -2023,7 +2046,7 @@ class _LeaveManagementViewState extends State<LeaveManagementView> {
     );
   }
 
-  Future<void> _downloadMedicalProof(
+  static Future<void> _downloadMedicalProof(
       BuildContext context, LeaveRequest leave) async {
     final docUrlOrId = leave.medicalProofUrl ?? leave.id;
     if (docUrlOrId.isEmpty) {
@@ -2097,6 +2120,11 @@ class _LeaveManagementViewState extends State<LeaveManagementView> {
   // --- Approval Dialog with Leave Type and Details ---
   void _showApproveDialog(
       BuildContext context, LeaveRequest leave, HRProvider hrProvider) {
+    showApproveDialogStatic(context, leave, hrProvider);
+  }
+
+  static void showApproveDialogStatic(
+      BuildContext context, LeaveRequest leave, HRProvider hrProvider) {
     final leaveName = leave.leaveType.toLowerCase().endsWith('leave')
         ? leave.leaveType
         : '${leave.leaveType} leave';
@@ -2167,6 +2195,11 @@ class _LeaveManagementViewState extends State<LeaveManagementView> {
 
   // --- Rejection Dialog with Mandatory/Structured Reason ---
   void _showRejectDialog(
+      BuildContext context, LeaveRequest leave, HRProvider hrProvider) {
+    showRejectDialogStatic(context, leave, hrProvider);
+  }
+
+  static void showRejectDialogStatic(
       BuildContext context, LeaveRequest leave, HRProvider hrProvider) {
     final reasonController = TextEditingController();
     final formKey = GlobalKey<FormState>();

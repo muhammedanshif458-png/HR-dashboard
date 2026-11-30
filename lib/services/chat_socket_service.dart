@@ -24,6 +24,9 @@ class ChatSocketService {
       _deleteListeners = [];
   final List<void Function(String deptKey)> _reconnectListeners = [];
   final List<void Function(bool isConnected)> _connectionListeners = [];
+  final List<void Function(Map<String, dynamic> data)> _leaveAppliedListeners = [];
+  final List<void Function(Map<String, dynamic> data)> _leaveCancelledListeners = [];
+  final List<void Function(Map<String, dynamic> data)> _taskCompletedListeners = [];
 
   bool get isConnected => _isConnected;
   String? get currentDepartmentKey => _currentDepartmentKey;
@@ -70,6 +73,11 @@ class ChatSocketService {
         _isConnected = true;
         _notifyConnectionStatus(true);
 
+        // Join global HR notifications room if authenticated user has HR/Admin role
+        if (!ApiService.isStaffRole && _socket != null && _socket!.connected) {
+          _socket!.emit('join_hr_notifications', {});
+        }
+
         // Rejoin active department room upon connect / reconnect
         if (_currentDepartmentKey != null &&
             _currentDepartmentKey!.isNotEmpty) {
@@ -103,6 +111,9 @@ class ChatSocketService {
       _socket!.on('new_message', (data) => _handleIncomingMessage(data));
       _socket!.on('message_received', (data) => _handleIncomingMessage(data));
       _socket!.on('message_deleted', (data) => _handleMessageDeleted(data));
+      _socket!.on('leave_applied', (data) => _handleLeaveApplied(data));
+      _socket!.on('leave_cancelled', (data) => _handleLeaveCancelled(data));
+      _socket!.on('task_completed', (data) => _handleTaskCompleted(data));
     } catch (_) {
       _isConnected = false;
       _notifyConnectionStatus(false);
@@ -142,6 +153,48 @@ class ChatSocketService {
             listener(messageId, deletedForEveryone, departmentKey);
           } catch (_) {}
         }
+      }
+    } catch (_) {}
+  }
+
+  void _handleLeaveApplied(dynamic data) {
+    if (data == null) return;
+    try {
+      final Map<String, dynamic> json = data is Map<String, dynamic>
+          ? data
+          : Map<String, dynamic>.from(data as Map);
+      for (final listener in List.of(_leaveAppliedListeners)) {
+        try {
+          listener(json);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  void _handleLeaveCancelled(dynamic data) {
+    if (data == null) return;
+    try {
+      final Map<String, dynamic> json = data is Map<String, dynamic>
+          ? data
+          : Map<String, dynamic>.from(data as Map);
+      for (final listener in List.of(_leaveCancelledListeners)) {
+        try {
+          listener(json);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  void _handleTaskCompleted(dynamic data) {
+    if (data == null) return;
+    try {
+      final Map<String, dynamic> json = data is Map<String, dynamic>
+          ? data
+          : Map<String, dynamic>.from(data as Map);
+      for (final listener in List.of(_taskCompletedListeners)) {
+        try {
+          listener(json);
+        } catch (_) {}
       }
     } catch (_) {}
   }
@@ -221,6 +274,18 @@ class ChatSocketService {
     }
   }
 
+  void emitTestLeaveApplied(Map<String, dynamic> data) {
+    _handleLeaveApplied(data);
+  }
+
+  void emitTestLeaveCancelled(Map<String, dynamic> data) {
+    _handleLeaveCancelled(data);
+  }
+
+  void emitTestTaskCompleted(Map<String, dynamic> data) {
+    _handleTaskCompleted(data);
+  }
+
   // Listener registrations
 
   void Function() addMessageListener(
@@ -248,6 +313,24 @@ class ChatSocketService {
     return () => _connectionListeners.remove(listener);
   }
 
+  void Function() addLeaveAppliedListener(
+      void Function(Map<String, dynamic> data) listener) {
+    _leaveAppliedListeners.add(listener);
+    return () => _leaveAppliedListeners.remove(listener);
+  }
+
+  void Function() addLeaveCancelledListener(
+      void Function(Map<String, dynamic> data) listener) {
+    _leaveCancelledListeners.add(listener);
+    return () => _leaveCancelledListeners.remove(listener);
+  }
+
+  void Function() addTaskCompletedListener(
+      void Function(Map<String, dynamic> data) listener) {
+    _taskCompletedListeners.add(listener);
+    return () => _taskCompletedListeners.remove(listener);
+  }
+
   /// Clean up listeners and disconnect socket.
   void disposeSocket() {
     leaveDepartment();
@@ -256,6 +339,9 @@ class ChatSocketService {
         _socket!.off('new_message');
         _socket!.off('message_received');
         _socket!.off('message_deleted');
+        _socket!.off('leave_applied');
+        _socket!.off('leave_cancelled');
+        _socket!.off('task_completed');
         _socket!.disconnect();
         _socket!.dispose();
       } catch (_) {}

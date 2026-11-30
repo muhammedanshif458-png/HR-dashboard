@@ -6,6 +6,7 @@ import '../../providers/hr_provider.dart';
 import '../../models/staff.dart';
 import '../../models/hr_models.dart';
 import '../../core/department_helper.dart';
+import '../../widgets/header.dart';
 import '../../widgets/modals.dart';
 import '../../widgets/sidebar.dart';
 import 'salary_payments_tab.dart';
@@ -159,7 +160,7 @@ class _PayrollViewState extends State<PayrollView>
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      appBar: _buildAppBar(context, hrProvider),
+      appBar: const Header(),
       drawer: const AppSidebar(isDrawer: true),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -193,191 +194,6 @@ class _PayrollViewState extends State<PayrollView>
           ),
         ],
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(
-      BuildContext context, HRProvider hrProvider) {
-    final isWide = MediaQuery.of(context).size.width >= 1024;
-    final currentUser = hrProvider.currentUser;
-    final rawName = currentUser?.name;
-    final userName = (rawName != null && rawName.isNotEmpty && rawName != 'Super Admin')
-        ? rawName
-        : 'Admin';
-    final userRole = currentUser?.role.isNotEmpty == true
-        ? (currentUser!.role.toLowerCase().contains('admin')
-            ? 'Primary Administrator'
-            : currentUser.role)
-        : 'Primary Administrator';
-    final userInitials = (rawName != null && rawName.isNotEmpty && rawName != 'Super Admin')
-        ? (rawName.contains(' ')
-            ? '${rawName.split(' ')[0][0]}${rawName.split(' ')[1][0]}'
-            : rawName[0])
-        : 'SA';
-
-    return AppBar(
-      backgroundColor: Colors.white,
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      toolbarHeight: 64,
-      automaticallyImplyLeading: !isWide,
-      leading: !isWide
-          ? Builder(
-              builder: (ctx) => IconButton(
-                icon: const Icon(Icons.menu_rounded, color: Color(0xFF0F172A)),
-                tooltip: 'Open Menu',
-                onPressed: () => Scaffold.of(ctx).openDrawer(),
-              ),
-            )
-          : null,
-      titleSpacing: isWide ? 28 : 0,
-      title: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          RichText(
-            text: const TextSpan(
-              children: [
-                TextSpan(
-                  text: 'HRconsole',
-                  style: TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    fontSize: 22,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF0F172A),
-                    letterSpacing: -0.4,
-                  ),
-                ),
-                TextSpan(
-                  text: '.',
-                  style: TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    fontSize: 20,
-                    fontWeight: FontWeight.w900,
-                    color: Color(0xFF2563EB),
-                  ),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(
-            width: 0,
-            height: 0,
-            child: Text(
-              'HRconsole.',
-              style: TextStyle(fontSize: 22, height: 0, color: Colors.transparent),
-            ),
-          ),
-          const SizedBox(width: 12),
-          Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-            decoration: BoxDecoration(
-              color: const Color(0xFFF1F5F9),
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: const Text(
-              'STAFFHUB ENTERPRISE',
-              style: TextStyle(
-                fontFamily: 'Plus Jakarta Sans',
-                fontSize: 10.5,
-                fontWeight: FontWeight.w700,
-                color: Color(0xFF475569),
-                letterSpacing: 0.5,
-              ),
-            ),
-          ),
-        ],
-      ),
-      actions: [
-        // Notification bell with red dot
-        Padding(
-          padding: const EdgeInsets.only(right: 14.0),
-          child: Container(
-            width: 38,
-            height: 38,
-            decoration: BoxDecoration(
-              color: const Color(0xFFF8FAFC),
-              shape: BoxShape.circle,
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-            ),
-            child: Stack(
-              alignment: Alignment.center,
-              children: [
-                const Icon(
-                  Icons.notifications_none_rounded,
-                  size: 20,
-                  color: Color(0xFF475569),
-                ),
-                Positioned(
-                  top: 8,
-                  right: 8,
-                  child: Container(
-                    width: 7,
-                    height: 7,
-                    decoration: const BoxDecoration(
-                      color: Color(0xFFEF4444),
-                      shape: BoxShape.circle,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-          ),
-        ),
-        // User Profile Dropdown
-        Padding(
-          padding: const EdgeInsets.only(right: 28.0),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CircleAvatar(
-                radius: 17,
-                backgroundColor: const Color(0xFF0F172A),
-                child: Text(
-                  userInitials,
-                  style: const TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 11.5,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    userName,
-                    style: const TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                  Text(
-                    userRole,
-                    style: const TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF64748B),
-                    ),
-                  ),
-                ],
-              ),
-              const SizedBox(width: 4),
-              const Icon(
-                Icons.keyboard_arrow_down_rounded,
-                size: 18,
-                color: Color(0xFF64748B),
-              ),
-            ],
-          ),
-        ),
-      ],
     );
   }
 
@@ -1504,7 +1320,8 @@ class _PayrollViewState extends State<PayrollView>
                 borderRadius: BorderRadius.circular(10),
               ),
             ),
-            onPressed: hrProvider.isDraftBatchLoading
+            onPressed: (!hrProvider.canManagePayrollBatches ||
+                    hrProvider.isDraftBatchLoading)
                 ? null
                 : () => hrProvider.createOrRefreshDraftBatch(),
             icon: hrProvider.isDraftBatchLoading
@@ -2430,7 +2247,8 @@ class _PayrollViewState extends State<PayrollView>
                   shape: RoundedRectangleBorder(
                       borderRadius: BorderRadius.circular(8)),
                 ),
-                onPressed: hrProvider.isDraftBatchLoading
+                onPressed: (!hrProvider.canManagePayrollBatches ||
+                        hrProvider.isDraftBatchLoading)
                     ? null
                     : () => hrProvider.createOrRefreshDraftBatch(),
                 icon: hrProvider.isDraftBatchLoading
@@ -2627,6 +2445,7 @@ class _PayrollViewState extends State<PayrollView>
                             borderRadius: BorderRadius.circular(8)),
                       ),
                       onPressed: hasConflicts ||
+                              !hrProvider.canManagePayrollBatches ||
                               hrProvider.isDraftBatchLoading
                           ? null
                           : () => _showFinalizeConfirmDialog(
@@ -2649,7 +2468,8 @@ class _PayrollViewState extends State<PayrollView>
                       shape: RoundedRectangleBorder(
                           borderRadius: BorderRadius.circular(8)),
                     ),
-                    onPressed: hrProvider.isDraftBatchLoading
+                    onPressed: !hrProvider.canManagePayrollBatches ||
+                            hrProvider.isDraftBatchLoading
                         ? null
                         : () => _showMarkPaidDialog(
                             context, hrProvider, batch.id),

@@ -60,14 +60,30 @@ class Staff {
           .toList();
     }
 
+    final rawFirst = (json['firstName'] ?? '').toString().trim();
+    final rawLast = (json['lastName'] ?? '').toString().trim();
     final rawName = json['name']?.toString().trim();
-    final combinedName =
-        '${json['firstName'] ?? ''} ${json['lastName'] ?? ''}'.trim();
-    final name = (rawName != null && rawName.isNotEmpty)
-        ? rawName
-        : (combinedName.isNotEmpty
-            ? combinedName
-            : (json['email']?.toString() ?? 'Employee'));
+
+    String resolvedName;
+    if (rawFirst.isNotEmpty &&
+        rawLast.isNotEmpty &&
+        rawFirst.toLowerCase() == rawLast.toLowerCase()) {
+      // Handles single-name employee where lastName was artificially duplicated as firstName
+      resolvedName = rawFirst;
+    } else if (rawName != null && rawName.isNotEmpty) {
+      if (rawFirst.isNotEmpty &&
+          rawName.toLowerCase() == '$rawFirst $rawFirst'.toLowerCase()) {
+        resolvedName = rawFirst;
+      } else {
+        resolvedName = rawName;
+      }
+    } else if (rawFirst.isNotEmpty || rawLast.isNotEmpty) {
+      resolvedName = '$rawFirst $rawLast'.trim();
+    } else {
+      resolvedName = (json['email']?.toString() ?? 'Employee');
+    }
+
+    final name = resolvedName;
 
     final rawDbId = (json['_id'] ?? json['id'] ?? '').toString().trim();
     final rawEmpId = (json['employeeId'] ?? json['employee_id'] ?? '').toString().trim();

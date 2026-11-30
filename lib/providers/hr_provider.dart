@@ -6,9 +6,12 @@ import '../models/hr_models.dart';
 import '../models/hr_document.dart';
 import '../models/birthday_item.dart';
 import '../models/department.dart';
+import '../models/notification_item.dart';
+import '../models/attendance_request_item.dart';
 import '../core/department_helper.dart';
 import '../services/api_service.dart';
 import '../services/chat_socket_service.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 String _attendanceDateKey(DateTime date) =>
     '${date.year.toString().padLeft(4, '0')}-'
@@ -85,9 +88,12 @@ class HRProvider extends ChangeNotifier {
       !isHRAdmin &&
       (_currentUser?.role.toLowerCase() == 'staff' || ApiService.isStaffRole);
 
-  void setCurrentUserForTesting(Staff? user) {
+  void setCurrentUserForTesting(Staff? user, {bool loadReadNotifications = false}) {
     _currentUser = user;
     _authenticatedUserId = null;
+    if (user != null && loadReadNotifications) {
+      unawaited(loadPersistedReadNotifications(forUserId: user.id));
+    }
     notifyListeners();
   }
 
@@ -449,6 +455,8 @@ class HRProvider extends ChangeNotifier {
   bool isDraftBatchLoading = false;
   String? draftBatchError;
 
+  bool get canManagePayrollBatches => payrollError == null;
+
   List<PayrollConflict> payrollConflicts = [];
   bool isConflictsLoading = false;
   bool isArchivingResolvedConflicts = false;
@@ -583,6 +591,7 @@ class HRProvider extends ChangeNotifier {
         testFixtureSeeder != null) {
       seedMockDataForTesting();
     }
+    initGlobalHrSocketListeners();
   }
 
   @visibleForTesting
@@ -657,8 +666,7 @@ class HRProvider extends ChangeNotifier {
     }
     // Fetch remaining counts (rejected, on-leave-today) in background.
     unawaited(_fetchLeaveMetrics());
-    hasLoadedApiLeaves =
-        false; // table loads lazily via loadLeaves() on screen visit
+    unawaited(loadLeaves(page: 1));
 
     // 5. Live department roster from GET /api/hr/departments
     try {
@@ -683,6 +691,14 @@ class HRProvider extends ChangeNotifier {
       apiTasksList = taskPage.tasks;
       tasksTotal = taskPage.total;
       hasLoadedApiTasks = true;
+    } catch (_) {}
+
+    // 7. Live attendance requests (corrections & regularisations)
+    try {
+      final reqs = await ApiService.getAttendanceRequests(status: 'PENDING')
+          .timeout(const Duration(seconds: 4));
+      attendanceRequests = reqs;
+      hasLoadedAttendanceRequests = true;
     } catch (_) {}
 
     isApiStaffLoading = false;
@@ -954,9 +970,10 @@ class HRProvider extends ChangeNotifier {
     final parts = rawName.split(RegExp(r'\s+'));
     final firstName =
         parts.isNotEmpty && parts.first.isNotEmpty ? parts.first : 'Staff';
-    final lastName = parts.length > 1 ? parts.skip(1).join(' ') : firstName;
+    final lastName = parts.length > 1 ? parts.skip(1).join(' ') : '';
 
     final payload = <String, dynamic>{
+      'name': rawName,
       'firstName': firstName,
       'lastName': lastName,
       'email': staffData['email'],
@@ -1051,7 +1068,7 @@ class HRProvider extends ChangeNotifier {
         final parts = rawName.split(RegExp(r'\s+'));
         final firstName =
             parts.isNotEmpty && parts.first.isNotEmpty ? parts.first : 'Staff';
-        final lastName = parts.length > 1 ? parts.skip(1).join(' ') : firstName;
+        final lastName = parts.length > 1 ? parts.skip(1).join(' ') : '';
         backendPayload['name'] = rawName;
         backendPayload['firstName'] = firstName;
         backendPayload['lastName'] = lastName;
@@ -1410,13 +1427,12 @@ class HRProvider extends ChangeNotifier {
 
     try {
       await ApiService.approveLeaveRequest(id);
-      if (hasLoadedApiLeaves || ApiService.hasToken || !_isTestModeSeeded) {
+      _updateLocalLeave(id, 'Approved');
+      if (hasLoadedApiLeaves || ApiService.hasToken) {
         await loadLeaves();
         if (_hasLoadedLeaveMetrics) {
           unawaited(_fetchLeaveMetrics()); // refresh stable metric cards
         }
-      } else {
-        _updateLocalLeave(id, 'Approved');
       }
       isProcessingAction = false;
       notifyListeners();
@@ -1523,13 +1539,12 @@ class HRProvider extends ChangeNotifier {
 
     try {
       await ApiService.rejectLeaveRequest(id, reason);
-      if (hasLoadedApiLeaves || ApiService.hasToken || !_isTestModeSeeded) {
+      _updateLocalLeave(id, 'Rejected', reason: reason);
+      if (hasLoadedApiLeaves || ApiService.hasToken) {
         await loadLeaves();
         if (_hasLoadedLeaveMetrics) {
           unawaited(_fetchLeaveMetrics()); // refresh stable metric cards
         }
-      } else {
-        _updateLocalLeave(id, 'Rejected', reason: reason);
       }
       isProcessingAction = false;
       notifyListeners();
@@ -2032,7 +2047,11 @@ class HRProvider extends ChangeNotifier {
 
     final firstName = userMap['firstName']?.toString() ?? '';
     final lastName = userMap['lastName']?.toString() ?? '';
-    final fullName = ('$firstName $lastName').trim();
+    final fullName = (firstName.isNotEmpty &&
+            lastName.isNotEmpty &&
+            firstName.toLowerCase() == lastName.toLowerCase())
+        ? firstName
+        : ('$firstName $lastName').trim();
 
     final empMap = (userMap['employee'] is Map<String, dynamic>)
         ? userMap['employee'] as Map<String, dynamic>
@@ -2099,6 +2118,8 @@ class HRProvider extends ChangeNotifier {
     _currentScreen = 'hr-dashboard';
     isLoginLoading = false;
     loginError = '';
+    unawaited(loadPersistedReadNotifications(forUserId: _currentUser?.id));
+    initGlobalHrSocketListeners();
     fetchDashboardData();
     notifyListeners();
     return true;
@@ -4054,8 +4075,71 @@ class HRProvider extends ChangeNotifier {
     return 0;
   }
 
-  bool _notificationsMarkedAsRead = false;
-  final Set<String> _readNotificationIds = {};
+  static const String _prefPrefix = 'hr_read_notifications_';
+  static final Map<String, Set<String>> _userReadNotificationIds = {};
+
+  String get _currentUserIdKey {
+    if (currentUser?.id != null && currentUser!.id.isNotEmpty) {
+      return currentUser!.id;
+    }
+    if (_authenticatedUserId != null && _authenticatedUserId!.isNotEmpty) {
+      return _authenticatedUserId!;
+    }
+    return 'default_admin';
+  }
+
+  Set<String> get _readNotificationIds {
+    final uid = _currentUserIdKey;
+    return _userReadNotificationIds.putIfAbsent(uid, () => <String>{});
+  }
+
+  Future<void> loadPersistedReadNotifications({String? forUserId}) async {
+    final uid = forUserId ?? _currentUserIdKey;
+    if (uid == 'anonymous') return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = '$_prefPrefix$uid';
+      final list = prefs.getStringList(key);
+      if (list != null) {
+        _userReadNotificationIds[uid] = list.toSet();
+        notifyListeners();
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _persistCurrentReadNotifications() async {
+    final uid = _currentUserIdKey;
+    if (uid == 'anonymous') return;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final key = '$_prefPrefix$uid';
+      final list = _userReadNotificationIds[uid]?.toList() ?? [];
+      await prefs.setStringList(key, list);
+    } catch (_) {}
+  }
+
+  List<AttendanceRequestItem> attendanceRequests = [];
+  bool isAttendanceRequestsLoading = false;
+  String? attendanceRequestsError;
+  bool hasLoadedAttendanceRequests = false;
+
+  Future<void> loadAttendanceRequests({bool silent = false}) async {
+    if (!silent) {
+      isAttendanceRequestsLoading = true;
+      notifyListeners();
+    }
+    try {
+      final list = await ApiService.getAttendanceRequests(status: 'PENDING');
+      attendanceRequests = list;
+      hasLoadedAttendanceRequests = true;
+      attendanceRequestsError = null;
+    } catch (e) {
+      attendanceRequestsError = e.toString().replaceFirst('Exception: ', '');
+    } finally {
+      isAttendanceRequestsLoading = false;
+      notifyListeners();
+    }
+  }
 
   /// Actionable pending leave requests for administrator notification
   List<LeaveRequest> get pendingLeaveRequests {
@@ -4069,36 +4153,443 @@ class HRProvider extends ChangeNotifier {
         .toList();
   }
 
+  /// Aggregated operational notifications (Staff Leaves, Cancellations, Attendance, Regularisation, Tasks, Chat, Payroll, Birthdays)
+  List<NotificationItem> get allNotifications {
+    final List<NotificationItem> items = [];
+
+    // 1. Staff Leave Requests (New Applications & Cancellations)
+    final Map<String, LeaveRequest> leavesMap = {};
+    for (final l in leaveRequests) {
+      leavesMap[l.id] = l;
+    }
+    for (final l in apiLeaveRecords) {
+      leavesMap[l.id] = l;
+    }
+    final allLeaves = leavesMap.values.toList();
+
+    for (final leave in allLeaves) {
+      final st = leave.status.toLowerCase();
+      final empName = leave.employeeName.isNotEmpty ? leave.employeeName : leave.staffId;
+      DateTime time;
+      try {
+        time = DateTime.parse(leave.submissionDate.isNotEmpty ? leave.submissionDate : leave.fromDate);
+      } catch (_) {
+        time = DateTime.now();
+      }
+
+      if (st == 'pending') {
+        final isRead = _readNotificationIds.contains(leave.id);
+        items.add(NotificationItem(
+          id: leave.id,
+          title: 'Leave Request: $empName',
+          message: '${leave.leaveType} • ${leave.daysCount} day${leave.daysCount > 1 ? 's' : ''} (${leave.fromDate})${leave.reason.isNotEmpty ? " • ${leave.reason}" : ""}',
+          category: NotificationCategory.leave,
+          timestamp: time,
+          isRead: isRead,
+          routeTarget: 'leave-management',
+          staffName: empName,
+          staffId: leave.staffId,
+          source: 'Staff Portal',
+          metadata: {
+            'leaveId': leave.id,
+            'status': leave.status,
+            'leave': leave,
+            'employeeName': empName,
+            'department': leave.department,
+            'leaveType': leave.leaveType,
+            'fromDate': leave.fromDate,
+            'toDate': leave.toDate,
+            'daysCount': leave.daysCount,
+            'totalDays': leave.totalDays,
+            'reason': leave.reason,
+            'submissionDate': leave.submissionDate,
+          },
+        ));
+      } else if (st == 'cancelled') {
+        final cancelId = 'cancel_${leave.id}';
+        final isRead = _readNotificationIds.contains(cancelId);
+        items.add(NotificationItem(
+          id: cancelId,
+          title: 'Leave Cancelled: $empName',
+          message: 'Cancelled ${leave.leaveType} request for ${leave.fromDate}',
+          category: NotificationCategory.leaveCancellation,
+          timestamp: time,
+          isRead: isRead,
+          routeTarget: 'leave-management',
+          staffName: empName,
+          staffId: leave.staffId,
+          source: 'Staff Portal',
+          metadata: {
+            'leaveId': leave.id,
+            'status': leave.status,
+            'leave': leave,
+            'employeeName': empName,
+            'department': leave.department,
+            'leaveType': leave.leaveType,
+            'fromDate': leave.fromDate,
+            'toDate': leave.toDate,
+            'daysCount': leave.daysCount,
+            'totalDays': leave.totalDays,
+            'reason': leave.reason,
+            'submissionDate': leave.submissionDate,
+          },
+        ));
+      }
+    }
+
+    // 2. Staff Attendance Correction & Regularisation Requests
+    for (final req in attendanceRequests.where((r) => r.status == 'PENDING')) {
+      final isCorr = req.requestType == 'CORRECTION';
+      final notifCategory = isCorr ? NotificationCategory.attendance : NotificationCategory.regularisation;
+      final notifTitle = isCorr ? 'Attendance Correction: ${req.employeeName}' : 'Regularisation: ${req.employeeName}';
+      final detail = isCorr
+          ? 'Requested correction for ${req.date}: ${req.reason}${req.checkInTime != null ? " (In: ${req.checkInTime})" : ""}'
+          : 'Regularisation for ${req.date}: ${req.reason}';
+      final notifId = 'att_req_${req.id}';
+      final isRead = _readNotificationIds.contains(notifId);
+
+      items.add(NotificationItem(
+        id: notifId,
+        title: notifTitle,
+        message: detail,
+        category: notifCategory,
+        timestamp: req.createdAt,
+        isRead: isRead,
+        routeTarget: 'attendance',
+        staffName: req.employeeName,
+        staffId: req.employeeId,
+        source: 'Staff Portal',
+        metadata: {'requestId': req.id, 'requestType': req.requestType, 'date': req.date},
+      ));
+    }
+
+    // 3. Staff Task Updates (Completed tasks requiring admin review)
+    final allTasks = tasksList.isNotEmpty ? tasksList : apiTasksList;
+    for (final task in allTasks) {
+      if (task.status.toLowerCase() == 'done') {
+        final taskId = 'task_done_${task.id}';
+        final isRead = _readNotificationIds.contains(taskId);
+        final empName = task.employeeName.isNotEmpty ? task.employeeName : task.employeeId;
+        items.add(NotificationItem(
+          id: taskId,
+          title: 'Task Completed: $empName',
+          message: 'Completed: ${task.title.isNotEmpty ? task.title : task.description} (${task.department})',
+          category: NotificationCategory.task,
+          timestamp: DateTime.now(),
+          isRead: isRead,
+          routeTarget: 'tasks',
+          staffName: empName,
+          staffId: task.employeeId,
+          source: 'Staff Tasks',
+          metadata: {'taskId': task.id, 'status': task.status},
+        ));
+      }
+    }
+
+    // 4. Staff-to-Admin Chat Activity (Unread messages)
+    final myId = currentUser?.id;
+    for (final thread in departmentChatThreads) {
+      final unreadCount = thread.unreadCountForUser(myId);
+      final lastMsg = thread.lastMessage;
+      if (lastMsg != null && unreadCount > 0 && lastMsg.senderId != myId) {
+        final chatId = 'chat_${thread.departmentKey}';
+        items.add(NotificationItem(
+          id: chatId,
+          title: '${thread.departmentName}: ${lastMsg.senderName}',
+          message: '"${lastMsg.text}" • $unreadCount unread message${unreadCount > 1 ? "s" : ""}',
+          category: NotificationCategory.chat,
+          timestamp: lastMsg.timestamp,
+          isRead: false,
+          routeTarget: 'dept-chat',
+          staffName: lastMsg.senderName,
+          staffId: lastMsg.senderId,
+          source: 'Department Chat',
+          metadata: {'departmentKey': thread.departmentKey, 'unreadCount': unreadCount, 'isChat': true},
+        ));
+      }
+    }
+
+    // 5. Unresolved Payroll Conflicts
+    for (final conflict in payrollConflicts.where((c) => c.status.toUpperCase() == 'UNRESOLVED')) {
+      final id = 'conflict_${conflict.id}';
+      final isRead = _readNotificationIds.contains(id);
+      final empName = conflict.employeeName.isNotEmpty ? conflict.employeeName : conflict.employeeId;
+      DateTime time;
+      try {
+        time = DateTime.parse(conflict.conflictDate);
+      } catch (_) {
+        time = DateTime.now();
+      }
+      final desc = conflict.leaveReason.isNotEmpty
+          ? conflict.leaveReason
+          : 'Attendance/leave conflict on ${conflict.conflictDate}';
+      items.add(NotificationItem(
+        id: id,
+        title: 'Payroll Conflict: $empName',
+        message: '${conflict.conflictType} • $desc',
+        category: NotificationCategory.conflict,
+        timestamp: time,
+        isRead: isRead,
+        routeTarget: 'payroll',
+        staffName: empName,
+        staffId: conflict.employeeId,
+        source: 'Payroll System',
+        metadata: {'conflictId': conflict.id, 'status': conflict.status},
+      ));
+    }
+
+    // 6. Today's Birthdays
+    for (final bday in todayBirthdays) {
+      final id = 'birthday_${bday.id}';
+      final isRead = _readNotificationIds.contains(id);
+      items.add(NotificationItem(
+        id: id,
+        title: "Birthday Today: ${bday.name}",
+        message: "${bday.name} (${bday.department}) celebrates their birthday today!",
+        category: NotificationCategory.birthday,
+        timestamp: DateTime.now(),
+        isRead: isRead,
+        routeTarget: 'hr-dashboard',
+        staffName: bday.name,
+        staffId: bday.employeeId,
+        source: 'Company Roster',
+        metadata: {'staffId': bday.id, 'department': bday.department},
+      ));
+    }
+
+    // Sort: Unread first, then by timestamp descending
+    items.sort((a, b) {
+      if (a.isRead != b.isRead) {
+        return a.isRead ? 1 : -1;
+      }
+      return b.timestamp.compareTo(a.timestamp);
+    });
+
+    return items;
+  }
+
   /// Dynamic unread notifications count for AppBar badge
   int get unreadNotificationsCount {
-    if (_notificationsMarkedAsRead) return 0;
-    final allPending = pendingLeaveRequests;
-    if (allPending.isEmpty) {
-      final baseCount = pendingLeavesCount;
-      return baseCount > _readNotificationIds.length ? baseCount - _readNotificationIds.length : 0;
-    }
-    return allPending.where((l) => !_readNotificationIds.contains(l.id)).length;
+    return allNotifications.where((n) => !n.isRead).length;
   }
 
   /// Mark all notifications as read
   void markAllNotificationsAsRead() {
-    _notificationsMarkedAsRead = true;
+    for (final n in allNotifications) {
+      // Chat read state is NOT modified here; it requires viewing the chat thread!
+      if (n.category != NotificationCategory.chat) {
+        _readNotificationIds.add(n.id);
+      }
+    }
     for (final l in pendingLeaveRequests) {
       _readNotificationIds.add(l.id);
     }
     notifyListeners();
+    unawaited(_persistCurrentReadNotifications());
   }
 
   /// Mark single notification as read
   void markNotificationAsRead(String id) {
-    _readNotificationIds.add(id);
-    notifyListeners();
+    if (!id.startsWith('chat_')) {
+      _readNotificationIds.add(id);
+      notifyListeners();
+      unawaited(_persistCurrentReadNotifications());
+    }
   }
 
   /// Reset notification state (for testing)
   void resetNotificationsForTesting() {
-    _notificationsMarkedAsRead = false;
+    _userReadNotificationIds.clear();
     _readNotificationIds.clear();
+    attendanceRequests.clear();
+    notifyListeners();
+  }
+
+  @visibleForTesting
+  Future<void> clearPersistedReadNotificationsForTesting() async {
+    _userReadNotificationIds.clear();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final keys = prefs.getKeys().where((k) => k.startsWith(_prefPrefix)).toList();
+      for (final k in keys) {
+        await prefs.remove(k);
+      }
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  VoidCallback? _globalSocketMsgCleanup;
+  VoidCallback? _globalSocketLeaveAppliedCleanup;
+  VoidCallback? _globalSocketLeaveCancelledCleanup;
+  VoidCallback? _globalSocketTaskCompletedCleanup;
+
+  /// Global Socket.IO listeners for real-time leave, task, and cross-department chat notifications
+  void initGlobalHrSocketListeners() {
+    if (ApiService.isStaffRole) return;
+
+    _globalSocketMsgCleanup?.call();
+    _globalSocketMsgCleanup = ChatSocketService().addMessageListener((msg) {
+      final msgDept = DepartmentHelper.normalize(
+          msg.departmentKey.isNotEmpty ? msg.departmentKey : '');
+      if (msgDept.isNotEmpty) {
+        addOrReconcileDepartmentMessage(msgDept, msg);
+        notifyListeners();
+      }
+    });
+
+    _globalSocketLeaveAppliedCleanup?.call();
+    _globalSocketLeaveAppliedCleanup =
+        ChatSocketService().addLeaveAppliedListener((data) {
+      _handleRealtimeLeaveApplied(data);
+    });
+
+    _globalSocketLeaveCancelledCleanup?.call();
+    _globalSocketLeaveCancelledCleanup =
+        ChatSocketService().addLeaveCancelledListener((data) {
+      _handleRealtimeLeaveCancelled(data);
+    });
+
+    _globalSocketTaskCompletedCleanup?.call();
+    _globalSocketTaskCompletedCleanup =
+        ChatSocketService().addTaskCompletedListener((data) {
+      _handleRealtimeTaskCompleted(data);
+    });
+  }
+
+  /// Connects the real-time Socket.IO gateway for HR users
+  void connectGlobalHrSocket() {
+    if (!ApiService.isStaffRole && ApiService.hasToken && !ChatSocketService().isTestMode) {
+      ChatSocketService().connect();
+    }
+  }
+
+  void _handleRealtimeLeaveApplied(Map<String, dynamic> data) {
+    final leaveId = data['leaveId']?.toString() ?? data['id']?.toString() ?? '';
+    if (leaveId.isEmpty) return;
+
+    final empId = data['employeeId']?.toString() ?? '';
+    final empName = data['employeeName']?.toString() ?? empId;
+    final leaveType = data['leaveType']?.toString() ?? 'Leave';
+    final startDate = data['startDate']?.toString() ?? '';
+    final endDate = data['endDate']?.toString() ?? '';
+    final daysCount = (data['daysCount'] is num)
+        ? (data['daysCount'] as num).round()
+        : 1;
+    final reason = data['reason']?.toString() ?? '';
+    final status = data['status']?.toString() ?? 'pending';
+
+    final newLeave = LeaveRequest(
+      id: leaveId,
+      staffId: empId,
+      employeeName: empName,
+      leaveType: leaveType,
+      fromDate: startDate.contains('T') ? startDate.split('T').first : startDate,
+      toDate: endDate.contains('T') ? endDate.split('T').first : endDate,
+      daysCount: daysCount,
+      reason: reason,
+      status: status,
+    );
+
+    final idx = leaveRequests.indexWhere((l) => l.id == leaveId);
+    if (idx != -1) {
+      leaveRequests[idx] = newLeave;
+    } else {
+      leaveRequests.insert(0, newLeave);
+    }
+
+    if (hasLoadedApiLeaves) {
+      final aIdx = apiLeaveRecords.indexWhere((l) => l.id == leaveId);
+      if (aIdx != -1) {
+        apiLeaveRecords[aIdx] = newLeave;
+      } else {
+        apiLeaveRecords.insert(0, newLeave);
+      }
+    }
+
+    notifyListeners();
+  }
+
+  void _handleRealtimeLeaveCancelled(Map<String, dynamic> data) {
+    final leaveId = data['leaveId']?.toString() ?? data['id']?.toString() ?? '';
+    if (leaveId.isEmpty) return;
+
+    final idx = leaveRequests.indexWhere((l) => l.id == leaveId);
+    if (idx != -1) {
+      final existing = leaveRequests[idx];
+      leaveRequests[idx] = LeaveRequest(
+        id: existing.id,
+        staffId: existing.staffId,
+        employeeName: existing.employeeName,
+        leaveType: existing.leaveType,
+        fromDate: existing.fromDate,
+        toDate: existing.toDate,
+        daysCount: existing.daysCount,
+        reason: existing.reason,
+        status: 'cancelled',
+      );
+    }
+
+    if (hasLoadedApiLeaves) {
+      final aIdx = apiLeaveRecords.indexWhere((l) => l.id == leaveId);
+      if (aIdx != -1) {
+        final existing = apiLeaveRecords[aIdx];
+        apiLeaveRecords[aIdx] = LeaveRequest(
+          id: existing.id,
+          staffId: existing.staffId,
+          employeeName: existing.employeeName,
+          leaveType: existing.leaveType,
+          fromDate: existing.fromDate,
+          toDate: existing.toDate,
+          daysCount: existing.daysCount,
+          reason: existing.reason,
+          status: 'cancelled',
+        );
+      }
+    }
+
+    notifyListeners();
+  }
+
+  void _handleRealtimeTaskCompleted(Map<String, dynamic> data) {
+    final taskId = data['taskId']?.toString() ?? data['id']?.toString() ?? '';
+    if (taskId.isEmpty) return;
+
+    final empId = data['employeeId']?.toString() ?? '';
+    final empName = data['employeeName']?.toString() ?? empId;
+    final title = data['title']?.toString() ?? '';
+    final description = data['description']?.toString() ?? '';
+    final department = data['department']?.toString() ?? '';
+
+    final date = data['date']?.toString() ?? DateTime.now().toString().split(' ').first;
+    final dueDate = data['dueDate']?.toString() ?? date;
+
+    final updatedTask = Task(
+      id: taskId,
+      staffId: empId,
+      employeeId: empId,
+      employeeName: empName,
+      title: title,
+      description: description,
+      department: department,
+      status: 'done',
+      date: date,
+      dueDate: dueDate,
+    );
+
+    final idx = tasksList.indexWhere((t) => t.id == taskId);
+    if (idx != -1) {
+      tasksList[idx] = updatedTask;
+    } else {
+      tasksList.insert(0, updatedTask);
+    }
+
+    final aIdx = apiTasksList.indexWhere((t) => t.id == taskId);
+    if (aIdx != -1) {
+      apiTasksList[aIdx] = updatedTask;
+    } else {
+      apiTasksList.insert(0, updatedTask);
+    }
+
     notifyListeners();
   }
 
@@ -4822,7 +5313,7 @@ class HRProvider extends ChangeNotifier {
             totalNetPayout: 0.0,
           );
     }
-    if (!_isTestModeSeeded) {
+    if (!_isTestModeSeeded || payrollError != null || ApiService.hasToken) {
       return PayrollSummary(
         year: payrollYear,
         month: payrollMonth,
@@ -4859,6 +5350,12 @@ class HRProvider extends ChangeNotifier {
   // --- Payroll Batch Management Actions ---
 
   Future<void> createOrRefreshDraftBatch() async {
+    if (payrollError != null) {
+      draftBatchError =
+          'Cannot create or refresh draft batch when payroll data failed to load: $payrollError';
+      notifyListeners();
+      return;
+    }
     isDraftBatchLoading = true;
     draftBatchError = null;
     notifyListeners();
@@ -4981,6 +5478,12 @@ class HRProvider extends ChangeNotifier {
   }
 
   Future<bool> finalizeBatch(String batchId) async {
+    if (payrollError != null) {
+      draftBatchError =
+          'Cannot finalize payroll batch when payroll data has errors: $payrollError';
+      notifyListeners();
+      return false;
+    }
     isDraftBatchLoading = true;
     draftBatchError = null;
     notifyListeners();
@@ -5002,6 +5505,12 @@ class HRProvider extends ChangeNotifier {
       {String paymentMethod = '',
       String reference = '',
       String remarks = ''}) async {
+    if (payrollError != null) {
+      draftBatchError =
+          'Cannot mark payroll batch as paid when payroll data has errors: $payrollError';
+      notifyListeners();
+      return false;
+    }
     isDraftBatchLoading = true;
     draftBatchError = null;
     notifyListeners();

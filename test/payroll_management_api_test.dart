@@ -510,6 +510,35 @@ void main() {
       expect(provider.effectivePayrollSummary.totalPayrollExpenditure, 0.0);
     });
 
+    test('Frontend Fallback Safety: suppresses mock calculation when ApiService has token', () async {
+      final provider = HRProvider();
+      provider.setTestModeSeededForTesting(true);
+      ApiService.setToken('test_live_token');
+
+      // Before loading or upon failure in live mode, mock data must NEVER replace live data
+      expect(provider.hasLoadedApiPayroll, false);
+      expect(provider.filteredPayrollRecords, isEmpty);
+      expect(provider.effectivePayrollSummary.totalPayrollExpenditure, 0.0);
+    });
+
+    test('Frontend Fallback Safety: blocks draft creation, finalization, and approval when payrollError is present', () async {
+      final provider = HRProvider();
+      provider.payrollError = 'Server database connection failed';
+
+      expect(provider.canManagePayrollBatches, false);
+
+      await provider.createOrRefreshDraftBatch();
+      expect(provider.draftBatchError, contains('Server database connection failed'));
+
+      final finalized = await provider.finalizeBatch('batch_test');
+      expect(finalized, false);
+      expect(provider.draftBatchError, contains('Server database connection failed'));
+
+      final paid = await provider.markBatchPaid('batch_test');
+      expect(paid, false);
+      expect(provider.draftBatchError, contains('Server database connection failed'));
+    });
+
     test('filter changes reset current page to 1 and reload data', () async {
       final provider = HRProvider();
       provider.payrollMonth = 10;

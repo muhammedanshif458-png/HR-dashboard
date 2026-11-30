@@ -4,6 +4,8 @@ import 'package:provider/provider.dart';
 import '../../providers/hr_provider.dart';
 import '../../models/hr_models.dart';
 import '../../models/staff.dart';
+import '../../widgets/header.dart';
+import '../../widgets/sidebar.dart';
 
 class DepartmentChatView extends StatefulWidget {
   final String departmentKey;
@@ -400,6 +402,8 @@ class _DepartmentChatViewState extends State<DepartmentChatView> {
 
         return Scaffold(
           backgroundColor: const Color(0xFFF8FAFC),
+          appBar: const Header(),
+          drawer: const AppSidebar(isDrawer: true),
           body: Padding(
             padding: EdgeInsets.symmetric(
               horizontal: isWide ? 24.0 : 12.0,

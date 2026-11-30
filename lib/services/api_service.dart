@@ -7,6 +7,7 @@ import '../models/hr_models.dart';
 import '../models/hr_document.dart';
 import '../models/birthday_item.dart';
 import '../models/department.dart';
+import '../models/attendance_request_item.dart';
 import '../core/department_helper.dart';
 import 'login_debug_logger.dart';
 
@@ -954,6 +955,36 @@ class ApiService {
       final List data = json['data'] ?? json;
       return data.map((e) => Attendance.fromJson(e)).toList();
     }
+    return [];
+  }
+
+  static Future<List<AttendanceRequestItem>> getAttendanceRequests({
+    String? status,
+    String? requestType,
+  }) async {
+    final queryParams = <String, String>{};
+    if (status != null && status.isNotEmpty && status != 'all') {
+      queryParams['status'] = status.toUpperCase();
+    }
+    if (requestType != null && requestType.isNotEmpty && requestType != 'all') {
+      queryParams['requestType'] = requestType.toUpperCase();
+    }
+
+    final baseUri = Uri.parse('$baseUrl/api/hr/attendance/requests');
+    final uri = queryParams.isEmpty
+        ? baseUri
+        : baseUri.replace(queryParameters: queryParams);
+
+    try {
+      final response = await client.get(uri, headers: _headers());
+      if (response.statusCode == 200) {
+        final json = jsonDecode(response.body);
+        final List data = json['data'] is List ? json['data'] : [];
+        return data
+            .map((e) => AttendanceRequestItem.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+    } catch (_) {}
     return [];
   }
 

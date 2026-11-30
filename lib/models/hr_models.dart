@@ -215,7 +215,16 @@ class Attendance {
       final emp = json['employee'] as Map;
       final fName = (emp['firstName'] ?? '').toString().trim();
       final lName = (emp['lastName'] ?? '').toString().trim();
-      empName = '$fName $lName'.trim();
+      final pName = (emp['name'] ?? '').toString().trim();
+      if (fName.isNotEmpty &&
+          lName.isNotEmpty &&
+          fName.toLowerCase() == lName.toLowerCase()) {
+        empName = fName;
+      } else if (pName.isNotEmpty) {
+        empName = pName;
+      } else {
+        empName = '$fName $lName'.trim();
+      }
     }
     if (empName.isEmpty && json['employeeName'] != null) {
       empName = json['employeeName'].toString().trim();
@@ -526,9 +535,18 @@ class Task {
         empId = emp['employeeId']?.toString() ?? '';
       }
       if (empName.isEmpty) {
-        final fName = emp['firstName']?.toString() ?? '';
-        final lName = emp['lastName']?.toString() ?? '';
-        empName = '$fName $lName'.trim();
+        final fName = emp['firstName']?.toString().trim() ?? '';
+        final lName = emp['lastName']?.toString().trim() ?? '';
+        final pName = emp['name']?.toString().trim() ?? '';
+        if (fName.isNotEmpty &&
+            lName.isNotEmpty &&
+            fName.toLowerCase() == lName.toLowerCase()) {
+          empName = fName;
+        } else if (pName.isNotEmpty) {
+          empName = pName;
+        } else {
+          empName = '$fName $lName'.trim();
+        }
       }
     } else if (json['employee'] is String && sId.isEmpty) {
       sId = json['employee'].toString();
@@ -860,7 +878,18 @@ class LeaveRequest {
 
     if (json['employee'] is Map) {
       final emp = json['employee'] as Map<String, dynamic>;
-      empName = '${emp['firstName'] ?? ''} ${emp['lastName'] ?? ''}'.trim();
+      final fName = (emp['firstName'] ?? '').toString().trim();
+      final lName = (emp['lastName'] ?? '').toString().trim();
+      final pName = (emp['name'] ?? '').toString().trim();
+      if (fName.isNotEmpty &&
+          lName.isNotEmpty &&
+          fName.toLowerCase() == lName.toLowerCase()) {
+        empName = fName;
+      } else if (pName.isNotEmpty) {
+        empName = pName;
+      } else {
+        empName = '$fName $lName'.trim();
+      }
       empEmail = emp['email'] ?? '';
       dept = emp['department'] ?? '';
       sId = emp['employeeId'] ?? emp['_id'] ?? sId;
@@ -1599,15 +1628,22 @@ class EmployeePayrollRecord {
         '';
     final employeeId =
         emp['employeeId']?.toString() ?? json['employeeId']?.toString() ?? '';
-    final firstName = emp['firstName']?.toString() ?? '';
-    final lastName = emp['lastName']?.toString() ?? '';
-    final rawName =
-        (emp['name'] != null && emp['name'].toString().trim().isNotEmpty)
-            ? emp['name'].toString().trim()
-            : (json['employeeName'] != null &&
-                    json['employeeName'].toString().trim().isNotEmpty)
-                ? json['employeeName'].toString().trim()
-                : '$firstName $lastName'.trim();
+    final firstName = emp['firstName']?.toString().trim() ?? '';
+    final lastName = emp['lastName']?.toString().trim() ?? '';
+    final pName = emp['name']?.toString().trim() ?? '';
+    final eName = json['employeeName']?.toString().trim() ?? '';
+    String rawName;
+    if (firstName.isNotEmpty &&
+        lastName.isNotEmpty &&
+        firstName.toLowerCase() == lastName.toLowerCase()) {
+      rawName = firstName;
+    } else if (pName.isNotEmpty) {
+      rawName = pName;
+    } else if (eName.isNotEmpty) {
+      rawName = eName;
+    } else {
+      rawName = '$firstName $lastName'.trim();
+    }
     final name = rawName.isNotEmpty ? rawName : employeeId;
     final department =
         emp['department']?.toString() ?? json['department']?.toString() ?? '';
