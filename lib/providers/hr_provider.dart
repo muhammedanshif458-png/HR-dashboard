@@ -1716,6 +1716,48 @@ class HRProvider extends ChangeNotifier {
     loadDailyUpdates(page: page);
   }
 
+  void _replaceDailyUpdate(String id, DailyUpdate Function(DailyUpdate) change) {
+    final i = apiDailyUpdatesList.indexWhere((u) => u.id == id);
+    if (i == -1) return;
+    apiDailyUpdatesList = [...apiDailyUpdatesList]
+      ..[i] = change(apiDailyUpdatesList[i]);
+    notifyListeners();
+  }
+
+  /// Marks a staff daily update as reviewed on the backend, so the staff app
+  /// shows "Reviewed". Returns null on success, or the error message.
+  Future<String?> markDailyUpdateReviewed(String id,
+      {bool reviewed = true}) async {
+    try {
+      final status = await ApiService.setDailyUpdateReviewStatus(
+          id, reviewed ? 'REVIEWED' : 'PENDING');
+      _replaceDailyUpdate(id, (u) => u.copyWith(reviewStatus: status));
+      return null;
+    } catch (e) {
+      return e.toString().replaceFirst('Exception: ', '');
+    }
+  }
+
+  /// Saves an HR comment on a staff daily update. The backend marks the update
+  /// REVIEWED and the staff member gets an unread-feedback badge.
+  /// Returns null on success, or the error message.
+  Future<String?> commentOnDailyUpdate(String id, String text,
+      {String? parentId}) async {
+    try {
+      await ApiService.addDailyUpdateComment(id, text, parentId: parentId);
+      _replaceDailyUpdate(
+          id,
+          (u) => u.copyWith(
+              reviewStatus: 'REVIEWED', commentCount: u.commentCount + 1));
+      return null;
+    } catch (e) {
+      return e.toString().replaceFirst('Exception: ', '');
+    }
+  }
+
+  Future<List<DailyUpdateComment>> loadDailyUpdateComments(String id) =>
+      ApiService.getDailyUpdateComments(id);
+
   Future<void> loadDailyUpdates({int? page}) async {
     final targetPage = page ?? dailyUpdatesPage;
     dailyUpdatesPage = targetPage;
