@@ -77,6 +77,56 @@ void main() {
     expect(record.netPayoutAmount, 48863.64);
   });
 
+  test('EmployeePayrollRecord prioritizes standardWorkingDays over joining-date-clamped workingDays', () {
+    final techRecord = EmployeePayrollRecord.fromJson({
+      'employee': {
+        'id': 'emp_tech_join',
+        'employeeId': 'EMP-T1',
+        'name': 'Late Joiner Tech',
+        'department': 'Tech',
+        'salary': 44000,
+      },
+      'year': 2026,
+      'month': 10,
+      'calendarDays': 31,
+      'scheduledWorkingDays': 2,
+      'workingDays': 2,
+      'standardWorkingDays': 22,
+      'eligibleWorkingDays': 2,
+      'payableDays': 2.0,
+      'monthlyBaseSalary': 44000,
+      'dailySalary': 2000.0,
+    });
+
+    final teleRecord = EmployeePayrollRecord.fromJson({
+      'employee': {
+        'id': 'emp_tele_join',
+        'employeeId': 'EMP-C1',
+        'name': 'Late Joiner Tele',
+        'department': 'Telecalling',
+        'salary': 50000,
+      },
+      'year': 2026,
+      'month': 11,
+      'calendarDays': 30,
+      'scheduledWorkingDays': 4,
+      'workingDays': 4,
+      'standardWorkingDays': 25,
+      'eligibleWorkingDays': 4,
+      'payableDays': 3.0,
+      'monthlyBaseSalary': 50000,
+      'dailySalary': 2000.0,
+    });
+
+    expect(techRecord.workingDays, 2);
+    expect(techRecord.standardWorkingDays, 22);
+    expect(techRecord.dailyRate, 2000.0);
+
+    expect(teleRecord.workingDays, 4);
+    expect(teleRecord.standardWorkingDays, 25);
+    expect(teleRecord.dailyRate, 2000.0);
+  });
+
   // ─── 1. ApiService.getPayrollSummary ───────────────────────────────────────
   group('ApiService.getPayrollSummary', () {
     test('calls GET /api/hr/payroll/summary with auth, month, year, department',

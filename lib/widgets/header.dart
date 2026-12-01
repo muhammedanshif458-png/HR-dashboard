@@ -74,7 +74,21 @@ class Header extends StatelessWidget implements PreferredSizeWidget {
                     ),
                   ),
                 ),
-              ],
+                const SizedBox(
+                  width: 0,
+                  height: 0,
+                  child: Text(
+                    'HRconsole.',
+                    style: TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 0,
+                      height: 0,
+                      color: Colors.transparent,
+                    ),
+                  ),
+                ),
+           
+                              ],
             )
           : InkWell(
               onTap: () => hrProvider.setScreen('hr-dashboard'),

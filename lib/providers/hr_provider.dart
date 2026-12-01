@@ -5164,7 +5164,7 @@ class HRProvider extends ChangeNotifier {
 
     final filteredStaff = staffList.where((s) {
       if (payrollDepartment != 'all' &&
-          s.department.toLowerCase() != payrollDepartment.toLowerCase()) {
+          !DepartmentHelper.areSameDepartment(s.department, payrollDepartment)) {
         return false;
       }
       if (payrollSearchQuery.isNotEmpty) {
@@ -5177,7 +5177,7 @@ class HRProvider extends ChangeNotifier {
     }).toList();
 
     return filteredStaff.map((staff) {
-      final isTech = staff.department.toLowerCase() == 'tech';
+      final isTech = DepartmentHelper.isTech(staff.department);
       final standardWorkingDays =
           isTech ? techStandardWorkingDays : teleStandardWorkingDays;
 
@@ -5196,6 +5196,7 @@ class HRProvider extends ChangeNotifier {
       final datesCounted = <String>{};
       for (final a in staffAttendance) {
         final dKey = a.date.split('T')[0];
+        if (datesCounted.contains(dKey)) continue;
         final st = a.status.toLowerCase().replaceAll('-', '_').replaceAll(' ', '_');
         if (st == 'present' || st == 'checked_out' || st == 'late') {
           actualPresentDays += 1.0;
@@ -5274,6 +5275,8 @@ class HRProvider extends ChangeNotifier {
         salaryCurrency: staff.salaryCurrency,
         year: payrollYear,
         month: payrollMonth,
+        calendarDays: daysInMonth,
+        workingDays: standardWorkingDays,
         standardWorkingDays: standardWorkingDays,
         presentDays: effectivePresent.toDouble(),
         approvedLeaves: totalApprovedLeaveDays.toDouble(),

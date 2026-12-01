@@ -1,4 +1,5 @@
 import 'staff.dart';
+import '../core/department_helper.dart';
 import '../utils/date_time_utils.dart';
 
 class AttendanceBreakItem {
@@ -1667,6 +1668,57 @@ class EmployeePayrollRecord {
     final hasConflicts =
         json['hasUnresolvedConflicts'] == true || conflictCount > 0;
 
+    final parsedYear = (json['year'] as num?)?.toInt() ?? DateTime.now().year;
+    final parsedMonth =
+        (json['month'] as num?)?.toInt() ?? DateTime.now().month;
+    final rawCalendarDays = (json['calendarDays'] as num?)?.toInt() ?? 0;
+    final breakdown = (json['calculationBreakdown'] is Map)
+        ? json['calculationBreakdown'] as Map
+        : null;
+    final rawStandardWorkingDays =
+        ((json['standardWorkingDays'] ?? breakdown?['standardWorkingDays'])
+                as num?)
+            ?.toInt();
+    final rawWorkingDays =
+        ((json['workingDays'] ?? json['scheduledWorkingDays']) as num?)
+            ?.toInt();
+    final isFutureJoiner = json['isFutureJoiner'] == true;
+    final fallbackStandardWorkingDays = DepartmentHelper.getStandardWorkingDays(
+      department: department,
+      year: parsedYear,
+      month: parsedMonth,
+    );
+
+    final int resolvedStandardWorkingDays;
+    if (isFutureJoiner) {
+      resolvedStandardWorkingDays = rawStandardWorkingDays ?? 0;
+    } else if (rawStandardWorkingDays != null && rawStandardWorkingDays > 0) {
+      resolvedStandardWorkingDays = rawStandardWorkingDays;
+    } else if (rawWorkingDays != null && rawWorkingDays > 0) {
+      resolvedStandardWorkingDays = rawWorkingDays;
+    } else {
+      resolvedStandardWorkingDays = fallbackStandardWorkingDays;
+    }
+
+    final resolvedWorkingDays =
+        (rawWorkingDays != null && (rawWorkingDays > 0 || isFutureJoiner))
+            ? rawWorkingDays
+            : resolvedStandardWorkingDays;
+
+    final grossSalary = (json['monthlyBaseSalary'] ??
+                json['grossSalary'] ??
+                json['grossPay'] as num?)
+            ?.toDouble() ??
+        salary;
+    final parsedDailyRate =
+        (json['dailySalary'] ?? json['dailyRate'] as num?)?.toDouble();
+    final resolvedDailyRate = (parsedDailyRate != null &&
+            (parsedDailyRate > 0 || isFutureJoiner || grossSalary <= 0))
+        ? parsedDailyRate
+        : (resolvedStandardWorkingDays > 0
+            ? grossSalary / resolvedStandardWorkingDays
+            : 0.0);
+
     return EmployeePayrollRecord(
       id: id,
       employeeId: employeeId,
@@ -1678,15 +1730,11 @@ class EmployeePayrollRecord {
       status: status,
       salary: salary,
       salaryCurrency: salaryCurrency,
-      year: (json['year'] as num?)?.toInt() ?? DateTime.now().year,
-      month: (json['month'] as num?)?.toInt() ?? DateTime.now().month,
-      calendarDays: (json['calendarDays'] as num?)?.toInt() ?? 0,
-      workingDays: ((json['workingDays'] ?? json['scheduledWorkingDays']) as num?)?.toInt() ??
-          ((json['standardWorkingDays'] as num?)?.toInt() ?? 0),
-      standardWorkingDays: (json['workingDays'] ?? json['scheduledWorkingDays'] ??
-              json['standardWorkingDays'] as num?)
-          ?.toInt() ??
-          0,
+      year: parsedYear,
+      month: parsedMonth,
+      calendarDays: rawCalendarDays,
+      workingDays: resolvedWorkingDays,
+      standardWorkingDays: resolvedStandardWorkingDays,
       presentDays: (json['presentDays'] as num?)?.toDouble() ?? 0.0,
       totalPresentDays: (json['totalPresentDays'] as num?)?.toDouble(),
       halfDays: (json['halfDays'] as num?)?.toDouble() ?? 0.0,
@@ -1711,14 +1759,8 @@ class EmployeePayrollRecord {
           (json['unpaidLeaveDays'] as num?)?.toDouble() ??
           0.0,
       payableDays: (json['payableDays'] as num?)?.toDouble() ?? 0.0,
-      grossSalary: (json['monthlyBaseSalary'] ??
-              json['grossSalary'] ??
-              json['grossPay'] as num?)
-          ?.toDouble() ??
-          salary,
-      dailyRate: (json['dailySalary'] ?? json['dailyRate'] as num?)
-          ?.toDouble() ??
-          0.0,
+      grossSalary: grossSalary,
+      dailyRate: resolvedDailyRate,
       deductions: ((json['lopDeduction'] ?? json['deductions']) as num?)?.toDouble() ?? 0.0,
       lopDeduction: (json['lopDeduction'] as num?)?.toDouble(),
       netPay: ((json['netPayoutAmount'] ?? json['netSalary'] ?? json['netPay']) as num?)?.toDouble() ?? 0.0,

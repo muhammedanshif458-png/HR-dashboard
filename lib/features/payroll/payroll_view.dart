@@ -1733,311 +1733,808 @@ class _PayrollViewState extends State<PayrollView>
   // ════════════════════════════════════════════════════════════════════
   Widget _buildConflictsTab(HRProvider hrProvider) {
     return SingleChildScrollView(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.symmetric(horizontal: 28.0, vertical: 16.0),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              const Text(
-                'Payroll Conflicts',
-                style: TextStyle(
-                    fontSize: 18,
-                    fontWeight: FontWeight.bold,
-                    color: Color(0xFF0F172A)),
-              ),
-              const Spacer(),
-              _buildConflictFilterChip(hrProvider, 'all', 'All'),
-              const SizedBox(width: 8),
-              _buildConflictFilterChip(
-                  hrProvider, 'UNRESOLVED', 'Unresolved'),
-              const SizedBox(width: 8),
-              _buildConflictFilterChip(
-                  hrProvider, 'RESOLVED', 'Resolved'),
-              const SizedBox(width: 16),
-              ElevatedButton(
-                onPressed: hrProvider.hasLoadedConflicts &&
-                        !hrProvider.isArchivingResolvedConflicts
-                    ? () => _confirmClearResolved(context, hrProvider)
-                    : null,
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (hrProvider.isArchivingResolvedConflicts) ...[
-                      const SizedBox(
-                        width: 14,
-                        height: 14,
-                        child: CircularProgressIndicator(strokeWidth: 2),
-                      ),
-                      const SizedBox(width: 8),
-                    ],
-                    const Text('Clear Resolved'),
-                  ],
-                ),
-              ),
-              const SizedBox(width: 8),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: const Color(0xFF2563EB),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                      horizontal: 14, vertical: 10),
-                  shape: RoundedRectangleBorder(
-                      borderRadius: BorderRadius.circular(8)),
-                ),
-                onPressed: hrProvider.isConflictsLoading
-                    ? null
-                    : () => hrProvider.loadConflicts(page: 1),
-                icon: hrProvider.isConflictsLoading
-                    ? const SizedBox(
-                        width: 16,
-                        height: 16,
-                        child: CircularProgressIndicator(
-                            strokeWidth: 2, color: Colors.white),
-                      )
-                    : const Icon(Icons.refresh, size: 18),
-                label: const Text('Refresh'),
-              ),
-            ],
-          ),
-          const SizedBox(height: 16),
+          // ── Summary Metrics Cards (Responsive) ──
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final isDesktop = constraints.maxWidth >= 768;
+              final total = hrProvider.conflictsTotal > 0
+                  ? hrProvider.conflictsTotal
+                  : hrProvider.payrollConflicts.length;
+              final unresolved = hrProvider.conflictsUnresolvedTotal;
+              final resolved = (total - unresolved).clamp(0, 9999);
 
+              final cards = [
+                _buildConflictStatCard(
+                  title: 'Total Conflicts',
+                  count: '$total',
+                  subtitle: 'Period attendance & leave flags',
+                  icon: Icons.rule_folder_outlined,
+                  iconColor: const Color(0xFF2563EB),
+                  iconBg: const Color(0xFFEFF6FF),
+                  borderColor: const Color(0xFFE2E8F0),
+                ),
+                _buildConflictStatCard(
+                  title: 'Unresolved',
+                  count: '$unresolved',
+                  subtitle: 'Requires administrative action',
+                  icon: Icons.pending_actions_rounded,
+                  iconColor: const Color(0xFFD97706),
+                  iconBg: const Color(0xFFFEF3C7),
+                  borderColor: const Color(0xFFFDE68A),
+                ),
+                _buildConflictStatCard(
+                  title: 'Resolved',
+                  count: '$resolved',
+                  subtitle: 'Adjusted and cleared',
+                  icon: Icons.task_alt_rounded,
+                  iconColor: const Color(0xFF059669),
+                  iconBg: const Color(0xFFDCFCE7),
+                  borderColor: const Color(0xFFE2E8F0),
+                ),
+              ];
+
+              if (isDesktop) {
+                return Row(
+                  children: [
+                    Expanded(child: cards[0]),
+                    const SizedBox(width: 16),
+                    Expanded(child: cards[1]),
+                    const SizedBox(width: 16),
+                    Expanded(child: cards[2]),
+                  ],
+                );
+              } else {
+                return Column(
+                  children: [
+                    cards[0],
+                    const SizedBox(height: 12),
+                    cards[1],
+                    const SizedBox(height: 12),
+                    cards[2],
+                  ],
+                );
+              }
+            },
+          ),
+          const SizedBox(height: 20),
+
+          // ── Conflict Warning Banner ──
           if (hrProvider.conflictsUnresolvedTotal > 0)
             Container(
               margin: const EdgeInsets.only(bottom: 16),
-              padding:
-                  const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
                 color: const Color(0xFFFFFBEB),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFFBBF24)),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFDE68A)),
               ),
               child: Row(
                 children: [
                   const Icon(Icons.warning_amber_rounded,
                       color: Color(0xFFD97706), size: 20),
                   const SizedBox(width: 10),
-                  Text(
-                    '${hrProvider.conflictsUnresolvedTotal} unresolved conflict(s) must be resolved before payroll can be finalized.',
-                    style: const TextStyle(
+                  Expanded(
+                    child: Text(
+                      '${hrProvider.conflictsUnresolvedTotal} unresolved conflict(s) must be resolved before payroll can be finalized.',
+                      style: const TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
                         color: Color(0xFF92400E),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w500),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
                   ),
                 ],
               ),
             ),
 
+          // ── Error Banner ──
           if (hrProvider.conflictsError != null)
             Container(
               margin: const EdgeInsets.only(bottom: 16),
-              padding: const EdgeInsets.all(14),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
               decoration: BoxDecoration(
                 color: const Color(0xFFFEF2F2),
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: const Color(0xFFFCA5A5)),
+                borderRadius: BorderRadius.circular(12),
+                border: Border.all(color: const Color(0xFFFECACA)),
               ),
-              child: Text(
-                'Error: ${hrProvider.conflictsError}',
-                style: const TextStyle(color: Color(0xFF991B1B)),
+              child: Row(
+                children: [
+                  const Icon(Icons.error_outline_rounded,
+                      color: Color(0xFFDC2626), size: 20),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      'Error: ${hrProvider.conflictsError}',
+                      style: const TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        color: Color(0xFF991B1B),
+                        fontSize: 12.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
               ),
             ),
 
-          if (!hrProvider.hasLoadedConflicts && !hrProvider.isConflictsLoading)
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.all(40),
-                child: ElevatedButton.icon(
-                  onPressed: () => hrProvider.loadConflicts(page: 1),
-                  icon: const Icon(Icons.download_rounded),
-                  label: const Text('Load Conflicts'),
-                ),
-              ),
-            )
-          else if (hrProvider.isConflictsLoading &&
-              hrProvider.payrollConflicts.isEmpty)
-            const Center(
-              child: Padding(
-                padding: EdgeInsets.all(40),
-                child: CircularProgressIndicator(),
-              ),
-            )
-          else if (hrProvider.payrollConflicts.isEmpty)
-            Center(
-              child: Padding(
-                padding: const EdgeInsets.all(40),
-                child: Column(
-                  children: [
-                    Icon(Icons.check_circle_outline,
-                        size: 56, color: Colors.green.shade400),
-                    const SizedBox(height: 12),
-                    const Text(
-                      'No conflicts found.',
-                      style: TextStyle(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
-                          color: Color(0xFF334155)),
-                    ),
-                  ],
-                ),
-              ),
-            )
-          else
-            Card(
-              elevation: 0,
+          // ── Main Conflicts Card & Table ──
+          Container(
+            width: double.infinity,
+            decoration: BoxDecoration(
               color: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(12),
-                side: BorderSide(color: Colors.grey.shade200),
-              ),
-              child: SingleChildScrollView(
-                scrollDirection: Axis.horizontal,
-                child: DataTable(
-                  horizontalMargin: 20,
-                  columnSpacing: 16,
-                  columns: const [
-                    DataColumn(
-                        label: Text('Employee',
-                            style:
-                                TextStyle(fontWeight: FontWeight.bold))),
-                    DataColumn(
-                        label: Text('Date',
-                            style:
-                                TextStyle(fontWeight: FontWeight.bold))),
-                    DataColumn(
-                        label: Text('Type',
-                            style:
-                                TextStyle(fontWeight: FontWeight.bold))),
-                    DataColumn(
-                        label: Text('Status',
-                            style:
-                                TextStyle(fontWeight: FontWeight.bold))),
-                    DataColumn(
-                        label: Text('Resolution',
-                            style:
-                                TextStyle(fontWeight: FontWeight.bold))),
-                    DataColumn(
-                        label: Text('Actions',
-                            style:
-                                TextStyle(fontWeight: FontWeight.bold))),
-                  ],
-                  rows: hrProvider.payrollConflicts.map((conflict) {
-                    final isUnresolved = conflict.status == 'UNRESOLVED';
-                    return DataRow(
-                      color: isUnresolved
-                          ? WidgetStateProperty.all(
-                              const Color(0xFFFFFBEB))
-                          : null,
-                      cells: [
-                        DataCell(Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Text(conflict.employeeName,
-                                style: const TextStyle(
-                                    fontWeight: FontWeight.w600,
-                                    fontSize: 13)),
-                            Text(conflict.employeeId,
+              borderRadius: BorderRadius.circular(16),
+              border: Border.all(color: const Color(0xFFE2E8F0)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
+              children: [
+                // Table Card Header with Title, Count Badge, Segment Filters & Action Buttons
+                Padding(
+                  padding: const EdgeInsets.all(20.0),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                        children: [
+                          Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              const Text(
+                                'Payroll Conflicts',
                                 style: TextStyle(
-                                    fontSize: 11,
-                                    color: Colors.grey.shade600)),
-                          ],
-                        )),
-                        DataCell(Text(
-                          formatPayrollConflictDate(
-                            conflict.conflictDate.isNotEmpty
-                                ? conflict.conflictDate
-                                : conflict.dateKey,
+                                  fontFamily: 'Plus Jakarta Sans',
+                                  fontSize: 18,
+                                  fontWeight: FontWeight.w800,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 9, vertical: 2.5),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFF1F5F9),
+                                  borderRadius: BorderRadius.circular(12),
+                                ),
+                                child: Text(
+                                  '${hrProvider.payrollConflicts.length}',
+                                  style: const TextStyle(
+                                    fontFamily: 'Plus Jakarta Sans',
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF475569),
+                                  ),
+                                ),
+                              ),
+                            ],
                           ),
-                          style: const TextStyle(fontSize: 12),
-                        )),
-                        DataCell(
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFFEF3C7),
-                              borderRadius: BorderRadius.circular(10),
+                        ],
+                      ),
+                      const SizedBox(height: 14),
+                      LayoutBuilder(
+                        builder: (context, constraints) {
+                          final isNarrow = constraints.maxWidth < 640;
+                          final filtersRow = SingleChildScrollView(
+                            scrollDirection: Axis.horizontal,
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                _buildConflictFilterChip(
+                                    hrProvider, 'all', 'All'),
+                                const SizedBox(width: 8),
+                                _buildConflictFilterChip(
+                                    hrProvider, 'UNRESOLVED', 'Unresolved'),
+                                const SizedBox(width: 8),
+                                _buildConflictFilterChip(
+                                    hrProvider, 'RESOLVED', 'Resolved'),
+                              ],
                             ),
-                            child: Text(
-                              conflict.conflictType.replaceAll('_', ' '),
-                              style: const TextStyle(
-                                  fontSize: 11,
-                                  color: Color(0xFF92400E),
-                                  fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                        ),
-                        DataCell(
-                          Container(
-                            padding: const EdgeInsets.symmetric(
-                                horizontal: 8, vertical: 3),
-                            decoration: BoxDecoration(
-                              color: isUnresolved
-                                  ? const Color(0xFFFEE2E2)
-                                  : const Color(0xFFDCFCE7),
-                              borderRadius: BorderRadius.circular(10),
-                            ),
-                            child: Text(
-                              conflict.status,
-                              style: TextStyle(
-                                  fontSize: 11,
-                                  color: isUnresolved
-                                      ? const Color(0xFFB91C1C)
-                                      : const Color(0xFF15803D),
-                                  fontWeight: FontWeight.bold),
-                            ),
-                          ),
-                        ),
-                        DataCell(Text(
-                          conflict.resolutionDecision ?? '—',
-                          style: const TextStyle(fontSize: 12),
-                        )),
-                        DataCell(
-                          isUnresolved
-                              ? Row(
+                          );
+
+                          final actionsRow = Wrap(
+                            spacing: 8,
+                            runSpacing: 8,
+                            crossAxisAlignment: WrapCrossAlignment.center,
+                            children: [
+                              ElevatedButton(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF0F172A),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 10),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  elevation: 0,
+                                  textStyle: const TextStyle(
+                                    fontFamily: 'Plus Jakarta Sans',
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                onPressed: hrProvider.hasLoadedConflicts &&
+                                        !hrProvider.isArchivingResolvedConflicts
+                                    ? () => _confirmClearResolved(
+                                        context, hrProvider)
+                                    : null,
+                                child: Row(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    _buildResolveButton(
-                                        context,
-                                        hrProvider,
-                                        conflict.id,
-                                        'PRESENT',
-                                        'Present',
-                                        const Color(0xFF10B981)),
-                                    const SizedBox(width: 4),
-                                    _buildResolveButton(
-                                        context,
-                                        hrProvider,
-                                        conflict.id,
-                                        'PAID_LEAVE',
-                                        'Paid Leave',
-                                        const Color(0xFF2563EB)),
-                                    const SizedBox(width: 4),
-                                    _buildResolveButton(
-                                        context,
-                                        hrProvider,
-                                        conflict.id,
-                                        'UNPAID_LEAVE',
-                                        'Unpaid Leave',
-                                        const Color(0xFFEF4444)),
+                                    if (hrProvider
+                                        .isArchivingResolvedConflicts) ...[
+                                      const SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 8),
+                                    ],
+                                    const Text('Clear Resolved'),
                                   ],
-                                )
-                              : Text(
-                                  conflict.resolutionReason.isNotEmpty
-                                      ? conflict.resolutionReason
-                                      : (conflict.resolutionDecision ?? '—'),
-                                  style: TextStyle(
-                                      fontSize: 11,
-                                      color: Colors.grey.shade600),
                                 ),
+                              ),
+                              ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(
+                                  backgroundColor: const Color(0xFF0F172A),
+                                  foregroundColor: Colors.white,
+                                  padding: const EdgeInsets.symmetric(
+                                      horizontal: 14, vertical: 10),
+                                  shape: RoundedRectangleBorder(
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  elevation: 0,
+                                  textStyle: const TextStyle(
+                                    fontFamily: 'Plus Jakarta Sans',
+                                    fontSize: 12.5,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                                onPressed: hrProvider.isConflictsLoading
+                                    ? null
+                                    : () => hrProvider.loadConflicts(page: 1),
+                                icon: hrProvider.isConflictsLoading
+                                    ? const SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(
+                                          strokeWidth: 2,
+                                          color: Colors.white,
+                                        ),
+                                      )
+                                    : const Icon(Icons.refresh_rounded,
+                                        size: 16),
+                                label: const Text('Refresh'),
+                              ),
+                            ],
+                          );
+
+                          if (isNarrow) {
+                            return Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                filtersRow,
+                                const SizedBox(height: 12),
+                                actionsRow,
+                              ],
+                            );
+                          } else {
+                            return Row(
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                filtersRow,
+                                actionsRow,
+                              ],
+                            );
+                          }
+                        },
+                      ),
+                    ],
+                  ),
+                ),
+                const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
+
+                // Table or Empty / Loading Content
+                if (!hrProvider.hasLoadedConflicts &&
+                    !hrProvider.isConflictsLoading)
+                  Padding(
+                    padding: const EdgeInsets.all(48),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.rule_folder_outlined,
+                              size: 48, color: Colors.grey.shade400),
+                          const SizedBox(height: 14),
+                          const Text(
+                            'Conflicts not loaded',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF334155),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          const Text(
+                            'Load conflict discrepancies to audit attendance vs leave records.',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 12.5,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF0F172A),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 10),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            onPressed: () =>
+                                hrProvider.loadConflicts(page: 1),
+                            icon: const Icon(Icons.download_rounded, size: 16),
+                            label: const Text(
+                              'Load Conflicts',
+                              style: TextStyle(
+                                fontFamily: 'Plus Jakarta Sans',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (hrProvider.isConflictsLoading &&
+                    hrProvider.payrollConflicts.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(48),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 32,
+                            height: 32,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2.5,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          SizedBox(height: 16),
+                          Text(
+                            'Loading payroll conflicts...',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 14,
+                              fontWeight: FontWeight.w600,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (hrProvider.payrollConflicts.isEmpty)
+                  const Padding(
+                    padding: EdgeInsets.all(48),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(Icons.check_circle_outline_rounded,
+                              size: 52, color: Color(0xFF10B981)),
+                          SizedBox(height: 14),
+                          Text(
+                            'No conflicts found.',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 16,
+                              fontWeight: FontWeight.w800,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          SizedBox(height: 6),
+                          Text(
+                            'All attendance and leave records for this period are consistent and resolved.',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 12.5,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else
+                  SingleChildScrollView(
+                    scrollDirection: Axis.horizontal,
+                    child: DataTable(
+                      horizontalMargin: 20,
+                      columnSpacing: 24,
+                      headingRowHeight: 46,
+                      dataRowMinHeight: 56,
+                      dataRowMaxHeight: 64,
+                      headingRowColor:
+                          WidgetStateProperty.all(const Color(0xFFFAFAFA)),
+                      columns: const [
+                        DataColumn(
+                          label: Text(
+                            'Employee',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
+                        DataColumn(
+                          label: Text(
+                            'Date',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
+                        DataColumn(
+                          label: Text(
+                            'Type',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
+                        DataColumn(
+                          label: Text(
+                            'Status',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
+                        DataColumn(
+                          label: Text(
+                            'Resolution',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ),
+                        DataColumn(
+                          label: Text(
+                            'Actions',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 12,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
                         ),
                       ],
-                    );
-                  }).toList(),
+                      rows: hrProvider.payrollConflicts.map((conflict) {
+                        final isUnresolved = conflict.status == 'UNRESOLVED';
+                        final nameParts = conflict.employeeName.trim().split(RegExp(r'\s+'));
+                        String initials = 'SA';
+                        if (nameParts.isNotEmpty && nameParts[0].isNotEmpty) {
+                          if (nameParts.length == 1) {
+                            initials = nameParts[0]
+                                .substring(0, nameParts[0].length >= 2 ? 2 : 1)
+                                .toUpperCase();
+                          } else {
+                            initials = (nameParts[0][0] + nameParts[1][0]).toUpperCase();
+                          }
+                        }
+
+                        return DataRow(
+                          color: isUnresolved
+                              ? WidgetStateProperty.all(const Color(0xFFFFFDF5))
+                              : null,
+                          cells: [
+                            // EMPLOYEE
+                            DataCell(
+                              Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  CircleAvatar(
+                                    radius: 16,
+                                    backgroundColor: isUnresolved
+                                        ? const Color(0xFFFEF3C7)
+                                        : const Color(0xFFDBEAFE),
+                                    child: Text(
+                                      initials,
+                                      style: TextStyle(
+                                        fontFamily: 'Plus Jakarta Sans',
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w800,
+                                        color: isUnresolved
+                                            ? const Color(0xFFD97706)
+                                            : const Color(0xFF2563EB),
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 12),
+                                  Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      Text(
+                                        conflict.employeeName,
+                                        style: const TextStyle(
+                                          fontFamily: 'Plus Jakarta Sans',
+                                          fontWeight: FontWeight.w700,
+                                          fontSize: 13,
+                                          color: Color(0xFF0F172A),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      Text(
+                                        conflict.employeeId,
+                                        style: const TextStyle(
+                                          fontFamily: 'Plus Jakarta Sans',
+                                          fontSize: 11.5,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+
+                            // DATE
+                            DataCell(
+                              Text(
+                                formatPayrollConflictDate(
+                                  conflict.conflictDate.isNotEmpty
+                                      ? conflict.conflictDate
+                                      : conflict.dateKey,
+                                ),
+                                style: const TextStyle(
+                                  fontFamily: 'Plus Jakarta Sans',
+                                  fontSize: 12.5,
+                                  fontWeight: FontWeight.w500,
+                                  color: Color(0xFF334155),
+                                ),
+                              ),
+                            ),
+
+                            // TYPE
+                            DataCell(
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFFFFF7ED),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(color: const Color(0xFFFFEDD5)),
+                                ),
+                                child: Text(
+                                  conflict.conflictType.replaceAll('_', ' '),
+                                  style: const TextStyle(
+                                    fontFamily: 'Plus Jakarta Sans',
+                                    fontSize: 11,
+                                    color: Color(0xFFEA580C),
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.3,
+                                  ),
+                                ),
+                              ),
+                            ),
+
+                            // STATUS
+                            DataCell(
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 10, vertical: 4),
+                                decoration: BoxDecoration(
+                                  color: isUnresolved
+                                      ? const Color(0xFFFEF3C7)
+                                      : const Color(0xFFDCFCE7),
+                                  borderRadius: BorderRadius.circular(12),
+                                  border: Border.all(
+                                    color: isUnresolved
+                                        ? const Color(0xFFFDE68A)
+                                        : const Color(0xFFBBF7D0),
+                                  ),
+                                ),
+                                child: Text(
+                                  conflict.status,
+                                  style: TextStyle(
+                                    fontFamily: 'Plus Jakarta Sans',
+                                    fontSize: 11,
+                                    color: isUnresolved
+                                        ? const Color(0xFFB45309)
+                                        : const Color(0xFF15803D),
+                                    fontWeight: FontWeight.w800,
+                                    letterSpacing: 0.3,
+                                  ),
+                                ),
+                              ),
+                            ),
+
+                            // RESOLUTION
+                            DataCell(
+                              Text(
+                                conflict.resolutionDecision ?? '—',
+                                style: TextStyle(
+                                  fontFamily: 'Plus Jakarta Sans',
+                                  fontSize: 12.5,
+                                  fontWeight: conflict.resolutionDecision != null
+                                      ? FontWeight.w600
+                                      : FontWeight.normal,
+                                  color: conflict.resolutionDecision != null
+                                      ? const Color(0xFF0F172A)
+                                      : const Color(0xFF94A3B8),
+                                ),
+                              ),
+                            ),
+
+                            // ACTIONS
+                            DataCell(
+                              isUnresolved
+                                  ? Row(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        _buildResolveButton(
+                                            context,
+                                            hrProvider,
+                                            conflict.id,
+                                            'PRESENT',
+                                            'Present',
+                                            const Color(0xFF10B981)),
+                                        const SizedBox(width: 6),
+                                        _buildResolveButton(
+                                            context,
+                                            hrProvider,
+                                            conflict.id,
+                                            'PAID_LEAVE',
+                                            'Paid Leave',
+                                            const Color(0xFF2563EB)),
+                                        const SizedBox(width: 6),
+                                        _buildResolveButton(
+                                            context,
+                                            hrProvider,
+                                            conflict.id,
+                                            'UNPAID_LEAVE',
+                                            'Unpaid Leave',
+                                            const Color(0xFFEF4444)),
+                                      ],
+                                    )
+                                  : Container(
+                                      padding: const EdgeInsets.symmetric(
+                                          horizontal: 10, vertical: 4),
+                                      decoration: BoxDecoration(
+                                        color: const Color(0xFFF1F5F9),
+                                        borderRadius:
+                                            BorderRadius.circular(8),
+                                        border: Border.all(
+                                            color: const Color(0xFFE2E8F0)),
+                                      ),
+                                      child: Text(
+                                        conflict.resolutionReason.isNotEmpty
+                                            ? conflict.resolutionReason
+                                            : (conflict.resolutionDecision ??
+                                                '—'),
+                                        style: const TextStyle(
+                                          fontFamily: 'Plus Jakarta Sans',
+                                          fontSize: 11.5,
+                                          fontWeight: FontWeight.w600,
+                                          color: Color(0xFF475569),
+                                        ),
+                                      ),
+                                    ),
+                            ),
+                          ],
+                        );
+                      }).toList(),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildConflictStatCard({
+    required String title,
+    required String count,
+    required String subtitle,
+    required IconData icon,
+    required Color iconColor,
+    required Color iconBg,
+    required Color borderColor,
+  }) {
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: borderColor),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            children: [
+              Container(
+                width: 36,
+                height: 36,
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: Icon(icon, color: iconColor, size: 20),
+              ),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                decoration: BoxDecoration(
+                  color: iconBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: Text(
+                  title,
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w700,
+                    color: iconColor,
+                  ),
                 ),
               ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          Text(
+            count,
+            style: const TextStyle(
+              fontFamily: 'Plus Jakarta Sans',
+              fontSize: 24,
+              fontWeight: FontWeight.w800,
+              color: Color(0xFF0F172A),
             ),
+          ),
+          const SizedBox(height: 4),
+          Text(
+            subtitle,
+            style: const TextStyle(
+              fontFamily: 'Plus Jakarta Sans',
+              fontSize: 12,
+              fontWeight: FontWeight.w500,
+              color: Color(0xFF64748B),
+            ),
+          ),
         ],
       ),
     );
@@ -2052,9 +2549,20 @@ class _PayrollViewState extends State<PayrollView>
       onSelected: (_) => hrProvider.setConflictsStatusFilter(value),
       selectedColor: const Color(0xFFEFF6FF),
       checkmarkColor: const Color(0xFF2563EB),
+      backgroundColor: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(8),
+        side: BorderSide(
+          color: isSelected
+              ? const Color(0xFFBFDBFE)
+              : const Color(0xFFE2E8F0),
+        ),
+      ),
+      padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 2),
       labelStyle: TextStyle(
-        color: isSelected ? const Color(0xFF2563EB) : Colors.grey.shade700,
-        fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+        fontFamily: 'Plus Jakarta Sans',
+        color: isSelected ? const Color(0xFF2563EB) : const Color(0xFF64748B),
+        fontWeight: isSelected ? FontWeight.w700 : FontWeight.w600,
         fontSize: 12,
       ),
     );
@@ -2066,15 +2574,56 @@ class _PayrollViewState extends State<PayrollView>
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: const Text('Clear resolved conflicts?'),
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        title: const Text(
+          'Clear resolved conflicts?',
+          style: TextStyle(
+            fontFamily: 'Plus Jakarta Sans',
+            fontSize: 18,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF0F172A),
+          ),
+        ),
         content: const Text(
-            'All resolved conflicts will be cleared from the active list. Their records and resolution history will remain safely stored.'),
+          'All resolved conflicts will be cleared from the active list. Their records and resolution history will remain safely stored.',
+          style: TextStyle(
+            fontFamily: 'Plus Jakarta Sans',
+            fontSize: 13.5,
+            color: Color(0xFF64748B),
+            height: 1.5,
+          ),
+        ),
+        actionsPadding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
         actions: [
           TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFF64748B),
+              textStyle: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
             onPressed: () => Navigator.pop(dialogContext, false),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: const Color(0xFF0F172A),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              elevation: 0,
+              textStyle: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
             onPressed: () => Navigator.pop(dialogContext, true),
             child: const Text('Clear Resolved'),
           ),
@@ -2126,14 +2675,20 @@ class _PayrollViewState extends State<PayrollView>
         style: ElevatedButton.styleFrom(
           backgroundColor: color.withValues(alpha: 0.1),
           foregroundColor: color,
-          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
           shape:
-              RoundedRectangleBorder(borderRadius: BorderRadius.circular(6)),
+              RoundedRectangleBorder(borderRadius: BorderRadius.circular(8)),
           elevation: 0,
+          shadowColor: Colors.transparent,
+          textStyle: const TextStyle(
+            fontFamily: 'Plus Jakarta Sans',
+            fontSize: 11,
+            fontWeight: FontWeight.w700,
+          ),
         ),
         onPressed: () => _showResolveDialog(
             context, hrProvider, conflictId, decision, label),
-        child: Text(label, style: const TextStyle(fontSize: 11)),
+        child: Text(label),
       ),
     );
   }
@@ -2149,11 +2704,21 @@ class _PayrollViewState extends State<PayrollView>
     showDialog(
       context: context,
       builder: (ctx) => AlertDialog(
+        backgroundColor: Colors.white,
+        surfaceTintColor: Colors.transparent,
         shape:
             RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-        title: Text('Resolve Conflict — $label'),
+        title: Text(
+          'Resolve Conflict — $label',
+          style: const TextStyle(
+            fontFamily: 'Plus Jakarta Sans',
+            fontSize: 17,
+            fontWeight: FontWeight.w800,
+            color: Color(0xFF0F172A),
+          ),
+        ),
         content: SizedBox(
-          width: 360,
+          width: 380,
           child: Column(
             mainAxisSize: MainAxisSize.min,
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -2161,31 +2726,77 @@ class _PayrollViewState extends State<PayrollView>
               Text(
                 'Mark this day as: $label',
                 style: const TextStyle(
-                    fontSize: 14, fontWeight: FontWeight.w500),
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF334155),
+                ),
               ),
-              const SizedBox(height: 12),
+              const SizedBox(height: 14),
               TextField(
                 controller: _conflictReasonController,
-                decoration: const InputDecoration(
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 13,
+                  color: Color(0xFF0F172A),
+                ),
+                decoration: InputDecoration(
                   labelText: 'Reason (optional)',
-                  border: OutlineInputBorder(),
-                  contentPadding:
-                      EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                  labelStyle: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 12,
+                    color: Color(0xFF64748B),
+                  ),
+                  contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14, vertical: 12),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                  focusedBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(10),
+                    borderSide:
+                        const BorderSide(color: Color(0xFF2563EB), width: 1.5),
+                  ),
                 ),
                 maxLines: 2,
               ),
             ],
           ),
         ),
+        actionsPadding: const EdgeInsets.fromLTRB(24, 0, 24, 20),
         actions: [
           TextButton(
+            style: TextButton.styleFrom(
+              foregroundColor: const Color(0xFF64748B),
+              textStyle: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
             onPressed: () => Navigator.pop(ctx),
             child: const Text('Cancel'),
           ),
           ElevatedButton(
             style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF2563EB),
-                foregroundColor: Colors.white),
+              backgroundColor: const Color(0xFF2563EB),
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(8),
+              ),
+              elevation: 0,
+              textStyle: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
             onPressed: () async {
               Navigator.pop(ctx);
               final reason = _conflictReasonController.text.trim();
@@ -3161,9 +3772,9 @@ class _PayrollViewState extends State<PayrollView>
 
   DataRow _buildPayrollDataRow(BuildContext context,
       EmployeePayrollRecord record, HRProvider hrProvider) {
+    final isTech = DepartmentHelper.isTech(record.department);
+    final isTelecalling = DepartmentHelper.isTelecalling(record.department);
     final deptLower = record.department.toLowerCase();
-    final isTech = deptLower.contains('tech');
-    final isTelecalling = deptLower.contains('tele');
     final isManagement =
         deptLower.contains('manage') || deptLower.contains('admin');
 
@@ -3555,8 +4166,8 @@ class _PayrollViewState extends State<PayrollView>
     showDialog(
       context: context,
       builder: (ctx) {
+        final isTech = DepartmentHelper.isTech(record.department);
         final deptLower = record.department.toLowerCase();
-        final isTech = deptLower.contains('tech');
         final isManagement =
             deptLower.contains('manage') || deptLower.contains('admin');
 
