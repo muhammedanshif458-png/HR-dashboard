@@ -17,6 +17,18 @@ class _NotificationsViewState extends State<NotificationsView> {
   bool _onlyUnread = false;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      final hrProvider = context.read<HRProvider>();
+      if (!hrProvider.isLeavesLoading) {
+        hrProvider.ensureNotificationsLoaded();
+      }
+    });
+  }
+
+  @override
   Widget build(BuildContext context) {
     final hrProvider = context.watch<HRProvider>();
     final allItems = hrProvider.allNotifications;
@@ -89,7 +101,9 @@ class _NotificationsViewState extends State<NotificationsView> {
             const SizedBox(height: 16),
 
             // Notifications List / Loading / Error / Empty State
-            if (hrProvider.isLeavesLoading && allItems.isEmpty)
+            if ((hrProvider.isLeavesLoading ||
+                    hrProvider.isNotificationsLoading) &&
+                allItems.isEmpty)
               _buildLoadingState()
             else if (hrProvider.leavesError != null && allItems.isEmpty)
               _buildErrorState(context, hrProvider)
@@ -228,10 +242,7 @@ class _NotificationsViewState extends State<NotificationsView> {
               ),
             ),
             onPressed: () {
-              hrProvider.loadLeaves();
-              hrProvider.loadAttendanceRequests();
-              hrProvider.loadConflicts();
-              hrProvider.fetchBirthdays();
+              hrProvider.loadNotifications(forceRefresh: true);
             },
           ),
         ],

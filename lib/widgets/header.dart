@@ -17,6 +17,14 @@ class Header extends StatelessWidget implements PreferredSizeWidget {
 
     if (currentUser == null) return const SizedBox.shrink();
 
+    if (!hrProvider.hasLoadedNotifications &&
+        !hrProvider.isNotificationsLoading &&
+        !hrProvider.isStaffUser) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        hrProvider.ensureNotificationsLoaded();
+      });
+    }
+
     final isWide = MediaQuery.of(context).size.width >= 1024;
 
     return AppBar(

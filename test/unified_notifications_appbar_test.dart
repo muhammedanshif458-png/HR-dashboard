@@ -55,6 +55,7 @@ void main() {
     });
 
     tearDown(() {
+      ApiService.clearTokens();
       ApiService.client = http.Client();
     });
 
@@ -470,6 +471,295 @@ void main() {
 
       // Should navigate to leave-management
       expect(provider.currentScreen, 'leave-management');
+    });
+
+    testWidgets(
+        'AppBar Header fetches all notification categories directly without dashboard visit or category selection, and survives Leave/Task/Conflict screen filters',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1440, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+      });
+
+      ApiService.setToken('test_jwt_direct_appbar_notifs');
+      ApiService.client = MockClient((request) async {
+        final path = request.url.path;
+        final statusQuery =
+            (request.url.queryParameters['status'] ?? '').toUpperCase();
+
+        if (path == '/api/hr/leaves') {
+          if (statusQuery == 'PENDING') {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': [
+                  {
+                    '_id': 'leave_pending_1',
+                    'status': 'PENDING',
+                    'leaveType': 'Sick',
+                    'startDate': '2026-12-01',
+                    'endDate': '2026-12-01',
+                    'daysCount': 1,
+                    'reason': 'Checkup',
+                    'employee': {
+                      '_id': 'emp_1',
+                      'employeeId': 'EMP1001',
+                      'firstName': 'Abu',
+                      'lastName': 'K',
+                      'department': 'Tech',
+                    },
+                  }
+                ],
+                'pagination': {'total': 1, 'page': 1, 'limit': 100, 'totalPages': 1}
+              }),
+              200,
+            );
+          }
+          if (statusQuery == 'CANCELLED') {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': [],
+                'pagination': {'total': 0, 'page': 1, 'limit': 50, 'totalPages': 1}
+              }),
+              200,
+            );
+          }
+          if (statusQuery == 'APPROVED') {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': [
+                  {
+                    '_id': 'leave_approved_1',
+                    'status': 'APPROVED',
+                    'leaveType': 'Casual',
+                    'startDate': '2026-12-02',
+                    'endDate': '2026-12-02',
+                    'daysCount': 1,
+                    'reason': 'Trip',
+                    'employee': {
+                      '_id': 'emp_2',
+                      'employeeId': 'EMP1002',
+                      'firstName': 'Krishna',
+                      'lastName': 'R',
+                      'department': 'Tech',
+                    },
+                  }
+                ],
+                'pagination': {'total': 1, 'page': 1, 'limit': 20, 'totalPages': 1}
+              }),
+              200,
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [],
+              'pagination': {'total': 0, 'page': 1, 'limit': 20, 'totalPages': 1}
+            }),
+            200,
+          );
+        }
+
+        if (path == '/api/hr/attendance/requests') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [
+                {
+                  '_id': 'att_req_1',
+                  'requestType': 'CORRECTION',
+                  'status': 'PENDING',
+                  'date': '2026-12-01',
+                  'reason': 'Missed punch',
+                  'employeeId': 'EMP1003',
+                  'employeeName': 'Uma KP',
+                  'createdAt': '2026-12-01T08:00:00.000Z',
+                }
+              ],
+            }),
+            200,
+          );
+        }
+
+        if (path == '/api/hr/tasks') {
+          if (statusQuery == 'DONE') {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': [
+                  {
+                    '_id': 'task_done_1',
+                    'title': 'Deploy API',
+                    'description': 'Release build',
+                    'status': 'done',
+                    'department': 'Tech',
+                    'employeeId': 'EMP1001',
+                    'employeeName': 'Abu K',
+                  }
+                ],
+                'pagination': {'total': 1, 'page': 1, 'limit': 100, 'totalPages': 1}
+              }),
+              200,
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [],
+              'pagination': {'total': 0, 'page': 1, 'limit': 20, 'totalPages': 1}
+            }),
+            200,
+          );
+        }
+
+        if (path == '/api/hr/payroll/conflicts') {
+          if (statusQuery == 'UNRESOLVED') {
+            return http.Response(
+              jsonEncode({
+                'success': true,
+                'data': [
+                  {
+                    '_id': 'conf_1',
+                    'employeeId': 'EMP1010',
+                    'employeeName': 'Shibu K',
+                    'conflictDate': '2026-12-01',
+                    'conflictType': 'MISSING PUNCH OUT',
+                    'status': 'UNRESOLVED',
+                  }
+                ],
+                'pagination': {
+                  'total': 1,
+                  'unresolvedTotal': 1,
+                  'page': 1,
+                  'limit': 100,
+                  'totalPages': 1
+                }
+              }),
+              200,
+            );
+          }
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [],
+              'pagination': {
+                'total': 0,
+                'unresolvedTotal': 0,
+                'page': 1,
+                'limit': 20,
+                'totalPages': 1
+              }
+            }),
+            200,
+          );
+        }
+
+        if (path == '/api/birthdays/today') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [
+                {
+                  '_id': 'bday_1',
+                  'employeeId': 'EMP1004',
+                  'name': 'Maya Nair',
+                  'department': 'Tech',
+                  'dateOfBirth': '1996-12-01',
+                }
+              ],
+            }),
+            200,
+          );
+        }
+
+        if (path == '/api/hr/departments') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [
+                {'_id': 'dept_tech', 'name': 'Tech'}
+              ],
+            }),
+            200,
+          );
+        }
+
+        if (path.contains('/api/hr/departments/') &&
+            path.endsWith('/messages')) {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [
+                {
+                  '_id': 'msg_1',
+                  'senderId': 'staff_99',
+                  'senderName': 'Ravi Kumar',
+                  'text': 'Server restarted',
+                  'timestamp': '2026-12-01T09:00:00.000Z',
+                  'isRead': false,
+                  'departmentKey': 'tech',
+                }
+              ],
+              'pagination': {'total': 1, 'page': 1, 'limit': 20, 'totalPages': 1}
+            }),
+            200,
+          );
+        }
+
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'data': [],
+            'pagination': {'total': 0, 'page': 1, 'limit': 10, 'totalPages': 1}
+          }),
+          200,
+        );
+      });
+
+      // Pump a screen with Header directly (without visiting Dashboard first)
+      await tester.pumpWidget(
+        wrapWithProvider(
+          const Scaffold(
+            appBar: Header(),
+            body: SizedBox.shrink(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // Expect all 6 categories loaded directly for AppBar:
+      // 1 pending leave + 1 attendance request + 1 done task + 1 unresolved conflict + 1 birthday + 1 chat = 6
+      expect(provider.unreadNotificationsCount, 6);
+      expect(
+        find.descendant(of: find.byType(Header), matching: find.text('6')),
+        findsOneWidget,
+      );
+
+      // Applying Leave Management Approved filter MUST NOT wipe pending leave notifications
+      provider.hasLoadedApiLeaves = true;
+      provider.setLeaveStatusFilter('Approved');
+      await tester.pumpAndSettle();
+      expect(provider.unreadNotificationsCount, 6);
+      expect(
+        find.descendant(of: find.byType(Header), matching: find.text('6')),
+        findsOneWidget,
+      );
+
+      // Applying Tasks Pending filter MUST NOT wipe completed task notifications
+      provider.hasLoadedApiTasks = true;
+      provider.setTaskStatusFilter('pending');
+      await tester.pumpAndSettle();
+      expect(provider.unreadNotificationsCount, 6);
+
+      // Filtering Payroll Conflicts to RESOLVED MUST NOT wipe unresolved conflict notifications
+      provider.conflictsStatusFilter = 'RESOLVED';
+      await provider.loadConflicts(page: 1);
+      await tester.pumpAndSettle();
+      expect(provider.unreadNotificationsCount, 6);
     });
   });
 }

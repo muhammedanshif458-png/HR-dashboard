@@ -85,10 +85,10 @@ class _AttendanceViewState extends State<AttendanceView> {
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
+                const Expanded(
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
-                    children: const [
+                    children: [
                       Text(
                         'LY SOFTWARE • TIME & ATTENDANCE',
                         style: TextStyle(
@@ -456,71 +456,102 @@ class _AttendanceViewState extends State<AttendanceView> {
                   }),
 
                   // Status Filter
-                  SizedBox(
-                    width: 170,
-                    height: 42,
-                    child: DropdownButtonFormField<String>(
-                      isExpanded: true,
-                      initialValue: hrProvider.attendanceStatusFilter,
-                      icon: const Icon(Icons.keyboard_arrow_down_rounded,
-                          size: 18, color: Color(0xFF64748B)),
-                      style: const TextStyle(
-                        fontFamily: 'Plus Jakarta Sans',
-                        fontSize: 12.5,
-                        fontWeight: FontWeight.w600,
-                        color: Color(0xFF0F172A),
-                      ),
-                      decoration: InputDecoration(
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 14, vertical: 8),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide:
-                              const BorderSide(color: Color(0xFFE2E8F0)),
-                        ),
-                        enabledBorder: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(10),
-                          borderSide:
-                              const BorderSide(color: Color(0xFFE2E8F0)),
-                        ),
-                        labelText: 'Status',
-                        labelStyle: const TextStyle(
+                  Builder(builder: (context) {
+                    const validStatuses = {
+                      'all',
+                      'Present',
+                      'Checking',
+                      'Checked Out',
+                      'Not Checked In',
+                      'Late',
+                      'Half Day',
+                      'Absent',
+                      'On Leave',
+                    };
+                    final safeStatus =
+                        validStatuses.contains(hrProvider.attendanceStatusFilter)
+                            ? hrProvider.attendanceStatusFilter
+                            : 'all';
+                    return SizedBox(
+                      width: 170,
+                      height: 42,
+                      child: DropdownButtonFormField<String>(
+                        key: ValueKey('attendance_status_$safeStatus'),
+                        isExpanded: true,
+                        initialValue: safeStatus,
+                        icon: const Icon(Icons.keyboard_arrow_down_rounded,
+                            size: 18, color: Color(0xFF64748B)),
+                        style: const TextStyle(
                           fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 11.5,
+                          fontSize: 12.5,
                           fontWeight: FontWeight.w600,
-                          color: Color(0xFF64748B),
+                          color: Color(0xFF0F172A),
                         ),
+                        decoration: InputDecoration(
+                          contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 8),
+                          border: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide:
+                                const BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                          enabledBorder: OutlineInputBorder(
+                            borderRadius: BorderRadius.circular(10),
+                            borderSide:
+                                const BorderSide(color: Color(0xFFE2E8F0)),
+                          ),
+                          labelText: 'Status',
+                          labelStyle: const TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF64748B),
+                          ),
+                        ),
+                        items: const [
+                          DropdownMenuItem(
+                              value: 'all', child: Text('All Statuses')),
+                          DropdownMenuItem(
+                              value: 'Present', child: Text('Present')),
+                          DropdownMenuItem(
+                              value: 'Checking', child: Text('Checking')),
+                          DropdownMenuItem(
+                              value: 'Checked Out',
+                              child: Text('Checked Out')),
+                          DropdownMenuItem(
+                              value: 'Not Checked In',
+                              child: Text('Not Checked In')),
+                          DropdownMenuItem(value: 'Late', child: Text('Late')),
+                          DropdownMenuItem(
+                              value: 'Half Day', child: Text('Half Day')),
+                          DropdownMenuItem(
+                              value: 'Absent', child: Text('Absent')),
+                          DropdownMenuItem(
+                              value: 'On Leave', child: Text('On Leave')),
+                        ],
+                        onChanged: (val) {
+                          if (val != null) {
+                            hrProvider.setAttendanceStatusFilter(val);
+                          }
+                        },
                       ),
-                      items: const [
-                        DropdownMenuItem(
-                            value: 'all', child: Text('All Statuses')),
-                        DropdownMenuItem(
-                            value: 'Present', child: Text('Present')),
-                        DropdownMenuItem(
-                            value: 'Checked Out', child: Text('Checked Out')),
-                        DropdownMenuItem(value: 'Late', child: Text('Late')),
-                        DropdownMenuItem(
-                            value: 'Half Day', child: Text('Half Day')),
-                        DropdownMenuItem(
-                            value: 'Absent', child: Text('Absent')),
-                        DropdownMenuItem(
-                            value: 'On Leave', child: Text('On Leave')),
-                      ],
-                      onChanged: (val) {
-                        if (val != null) {
-                          hrProvider.setAttendanceStatusFilter(val);
-                        }
-                      },
-                    ),
-                  ),
+                    );
+                  }),
 
                   // Work Mode Filter
-                  SizedBox(
-                    width: 160,
-                    height: 42,
-                    child: DropdownButtonFormField<String>(
-                      isExpanded: true,
-                      initialValue: hrProvider.attendanceWorkModeFilter,
+                  Builder(builder: (context) {
+                    const validWorkModes = {'all', 'Office', 'WFH'};
+                    final safeWorkMode = validWorkModes
+                            .contains(hrProvider.attendanceWorkModeFilter)
+                        ? hrProvider.attendanceWorkModeFilter
+                        : 'all';
+                    return SizedBox(
+                      width: 160,
+                      height: 42,
+                      child: DropdownButtonFormField<String>(
+                        key: ValueKey('attendance_work_mode_$safeWorkMode'),
+                        isExpanded: true,
+                        initialValue: safeWorkMode,
                       icon: const Icon(Icons.keyboard_arrow_down_rounded,
                           size: 18, color: Color(0xFF64748B)),
                       style: const TextStyle(
@@ -563,7 +594,8 @@ class _AttendanceViewState extends State<AttendanceView> {
                         }
                       },
                     ),
-                  ),
+                    );
+                  }),
 
                   // Date Picker (For history tab)
                   if (hrProvider.attendanceTab == 'history')
@@ -942,143 +974,217 @@ class _AttendanceViewState extends State<AttendanceView> {
                                       }).toList(),
                                     ),
                                   ),
-                                  if (hrProvider.hasLoadedApiAttendance &&
-                                      hrProvider.attendanceTotalPages > 0) ...[
-                                    const Divider(
-                                        height: 1, color: Color(0xFFF1F5F9)),
-                                    Padding(
-                                      padding: const EdgeInsets.symmetric(
-                                          horizontal: 24.0, vertical: 14.0),
-                                      child: Row(
-                                        mainAxisAlignment:
-                                            MainAxisAlignment.spaceBetween,
-                                        children: [
-                                          Text(
-                                            'Showing ${(hrProvider.attendancePage - 1) * hrProvider.attendanceLimit + (attendanceRecords.isEmpty ? 0 : 1)} to ${(hrProvider.attendancePage - 1) * hrProvider.attendanceLimit + attendanceRecords.length} of ${hrProvider.attendanceTotal} records',
-                                            style: const TextStyle(
-                                                fontFamily: 'Plus Jakarta Sans',
-                                                fontSize: 12.5,
-                                                fontWeight: FontWeight.w500,
-                                                color: Color(0xFF64748B)),
-                                          ),
-                                          Row(
+                                  Builder(builder: (context) {
+                                    final statusLower = hrProvider
+                                        .attendanceStatusFilter
+                                        .trim()
+                                        .toLowerCase();
+                                    final isClientStatus =
+                                        statusLower == 'not checked in' ||
+                                            statusLower == 'checking' ||
+                                            statusLower == 'checked in' ||
+                                            statusLower == 'checked out';
+                                    final deptLower = hrProvider
+                                        .attendanceDeptFilter
+                                        .trim()
+                                        .toLowerCase();
+                                    final modeLower = hrProvider
+                                        .attendanceWorkModeFilter
+                                        .trim()
+                                        .toLowerCase();
+                                    final hasExtraClientFilters = hrProvider
+                                            .attendanceSearchQuery
+                                            .trim()
+                                            .isNotEmpty ||
+                                        (deptLower != 'all' &&
+                                            deptLower != 'all departments') ||
+                                        (modeLower != 'all' &&
+                                            modeLower != 'all modes');
+                                    final useFilteredTotals = isClientStatus ||
+                                        (hasExtraClientFilters &&
+                                            (attendanceRecords.length !=
+                                                    hrProvider
+                                                        .apiAttendanceRecords
+                                                        .length ||
+                                                hrProvider
+                                                        .attendanceTotalPages <=
+                                                    1));
+
+                                    final effectivePage = useFilteredTotals
+                                        ? 1
+                                        : hrProvider.attendancePage;
+                                    final effectiveTotal = useFilteredTotals
+                                        ? attendanceRecords.length
+                                        : hrProvider.attendanceTotal;
+                                    final effectiveTotalPages =
+                                        useFilteredTotals
+                                            ? (attendanceRecords.isEmpty
+                                                ? 0
+                                                : 1)
+                                            : hrProvider.attendanceTotalPages;
+                                    final canShowFooter = (hrProvider
+                                                .hasLoadedApiAttendance ||
+                                            (statusLower == 'not checked in' &&
+                                                attendanceRecords
+                                                    .isNotEmpty)) &&
+                                        effectiveTotalPages > 0;
+                                    if (!canShowFooter) {
+                                      return const SizedBox.shrink();
+                                    }
+
+                                    final startIndex = useFilteredTotals
+                                        ? (attendanceRecords.isEmpty ? 0 : 1)
+                                        : ((effectivePage - 1) *
+                                                hrProvider.attendanceLimit +
+                                            (attendanceRecords.isEmpty
+                                                ? 0
+                                                : 1));
+                                    final endIndex = useFilteredTotals
+                                        ? attendanceRecords.length
+                                        : ((effectivePage - 1) *
+                                                hrProvider.attendanceLimit +
+                                            attendanceRecords.length);
+
+                                    return Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        const Divider(
+                                            height: 1,
+                                            color: Color(0xFFF1F5F9)),
+                                        Padding(
+                                          padding: const EdgeInsets.symmetric(
+                                              horizontal: 24.0, vertical: 14.0),
+                                          child: Row(
+                                            mainAxisAlignment:
+                                                MainAxisAlignment.spaceBetween,
                                             children: [
-                                              InkWell(
-                                                onTap: hrProvider.attendancePage >
-                                                            1 &&
-                                                        !hrProvider
-                                                            .isAttendanceLoading
-                                                    ? () => hrProvider
-                                                        .setAttendancePage(
-                                                            hrProvider
-                                                                    .attendancePage -
-                                                                1)
-                                                    : null,
-                                                borderRadius:
-                                                    BorderRadius.circular(8),
-                                                child: Padding(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
-                                                          horizontal: 10,
-                                                          vertical: 6),
-                                                  child: Text(
-                                                    'Previous',
-                                                    style: TextStyle(
-                                                      fontFamily:
-                                                          'Plus Jakarta Sans',
-                                                      fontSize: 12.5,
-                                                      fontWeight:
-                                                          FontWeight.w500,
-                                                      color: hrProvider
-                                                                  .attendancePage >
-                                                              1
-                                                          ? const Color(
-                                                              0xFF334155)
-                                                          : const Color(
-                                                              0xFF94A3B8),
-                                                    ),
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              Container(
-                                                width: 28,
-                                                height: 28,
-                                                decoration: BoxDecoration(
-                                                  color:
-                                                      const Color(0xFF0F172A),
-                                                  borderRadius:
-                                                      BorderRadius.circular(8),
-                                                ),
-                                                alignment: Alignment.center,
-                                                child: Text(
-                                                  '${hrProvider.attendancePage}',
-                                                  style: const TextStyle(
+                                              Text(
+                                                'Showing $startIndex to $endIndex of $effectiveTotal records',
+                                                style: const TextStyle(
                                                     fontFamily:
                                                         'Plus Jakarta Sans',
                                                     fontSize: 12.5,
-                                                    fontWeight:
-                                                        FontWeight.w700,
-                                                    color: Colors.white,
-                                                  ),
-                                                ),
+                                                    fontWeight: FontWeight.w500,
+                                                    color: Color(0xFF64748B)),
                                               ),
-                                              Opacity(
-                                                opacity: 0.0,
-                                                child: SizedBox(
-                                                  width: 0,
-                                                  height: 0,
-                                                  child: Text(
-                                                    'Page ${hrProvider.attendancePage} of ${hrProvider.attendanceTotalPages > 0 ? hrProvider.attendanceTotalPages : 1}',
-                                                  ),
-                                                ),
-                                              ),
-                                              const SizedBox(width: 8),
-                                              InkWell(
-                                                onTap: hrProvider.attendancePage <
-                                                            hrProvider
-                                                                .attendanceTotalPages &&
-                                                        !hrProvider
-                                                            .isAttendanceLoading
-                                                    ? () => hrProvider
-                                                        .setAttendancePage(
-                                                            hrProvider
-                                                                    .attendancePage +
-                                                                1)
-                                                    : null,
-                                                borderRadius:
-                                                    BorderRadius.circular(8),
-                                                child: Padding(
-                                                  padding:
-                                                      const EdgeInsets.symmetric(
+                                              Row(
+                                                children: [
+                                                  InkWell(
+                                                    onTap: !useFilteredTotals &&
+                                                            effectivePage > 1 &&
+                                                            !hrProvider
+                                                                .isAttendanceLoading
+                                                        ? () => hrProvider
+                                                            .setAttendancePage(
+                                                                effectivePage -
+                                                                    1)
+                                                        : null,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            8),
+                                                    child: Padding(
+                                                      padding: const EdgeInsets
+                                                          .symmetric(
                                                           horizontal: 10,
                                                           vertical: 6),
-                                                  child: Text(
-                                                    'Next',
-                                                    style: TextStyle(
-                                                      fontFamily:
-                                                          'Plus Jakarta Sans',
-                                                      fontSize: 12.5,
-                                                      fontWeight:
-                                                          FontWeight.w500,
-                                                      color: hrProvider
-                                                                  .attendancePage <
-                                                              hrProvider
-                                                                  .attendanceTotalPages
-                                                          ? const Color(
-                                                              0xFF334155)
-                                                          : const Color(
-                                                              0xFF94A3B8),
+                                                      child: Text(
+                                                        'Previous',
+                                                        style: TextStyle(
+                                                          fontFamily:
+                                                              'Plus Jakarta Sans',
+                                                          fontSize: 12.5,
+                                                          fontWeight:
+                                                              FontWeight.w500,
+                                                          color: effectivePage >
+                                                                  1
+                                                              ? const Color(
+                                                                  0xFF334155)
+                                                              : const Color(
+                                                                  0xFF94A3B8),
+                                                        ),
+                                                      ),
                                                     ),
                                                   ),
-                                                ),
+                                                  const SizedBox(width: 8),
+                                                  Container(
+                                                    width: 28,
+                                                    height: 28,
+                                                    decoration: BoxDecoration(
+                                                      color: const Color(
+                                                          0xFF0F172A),
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              8),
+                                                    ),
+                                                    alignment: Alignment.center,
+                                                    child: Text(
+                                                      '$effectivePage',
+                                                      style: const TextStyle(
+                                                        fontFamily:
+                                                            'Plus Jakarta Sans',
+                                                        fontSize: 12.5,
+                                                        fontWeight:
+                                                            FontWeight.w700,
+                                                        color: Colors.white,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  Opacity(
+                                                    opacity: 0.0,
+                                                    child: SizedBox(
+                                                      width: 0,
+                                                      height: 0,
+                                                      child: Text(
+                                                        'Page $effectivePage of $effectiveTotalPages',
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  const SizedBox(width: 8),
+                                                  InkWell(
+                                                    onTap: !useFilteredTotals &&
+                                                            effectivePage <
+                                                                effectiveTotalPages &&
+                                                            !hrProvider
+                                                                .isAttendanceLoading
+                                                        ? () => hrProvider
+                                                            .setAttendancePage(
+                                                                effectivePage +
+                                                                    1)
+                                                        : null,
+                                                    borderRadius:
+                                                        BorderRadius.circular(
+                                                            8),
+                                                    child: Padding(
+                                                      padding: const EdgeInsets
+                                                          .symmetric(
+                                                          horizontal: 10,
+                                                          vertical: 6),
+                                                      child: Text(
+                                                        'Next',
+                                                        style: TextStyle(
+                                                          fontFamily:
+                                                              'Plus Jakarta Sans',
+                                                          fontSize: 12.5,
+                                                          fontWeight:
+                                                              FontWeight.w500,
+                                                          color: effectivePage <
+                                                                  effectiveTotalPages
+                                                              ? const Color(
+                                                                  0xFF334155)
+                                                              : const Color(
+                                                                  0xFF94A3B8),
+                                                        ),
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ],
                                               ),
                                             ],
                                           ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
+                                        ),
+                                      ],
+                                    );
+                                  }),
                                 ],
                               ),
                             ),
@@ -1327,6 +1433,8 @@ class _AttendanceViewState extends State<AttendanceView> {
       statusColor = const Color(0xFFEF4444);
     } else if (att.status == 'On Leave') {
       statusColor = const Color(0xFF8B5CF6);
+    } else if (att.status == 'Not Checked In') {
+      statusColor = const Color(0xFFEA580C);
     }
 
     String designation = att.designation;
@@ -1610,7 +1718,11 @@ class _AttendanceViewState extends State<AttendanceView> {
                       const SizedBox(width: 4),
                     ],
                     Text(
-                      att.workMode == 'Office' ? 'QR Office' : 'Remote / WFH',
+                      att.workMode == 'Office'
+                          ? 'QR Office'
+                          : (att.workMode == 'WFH'
+                              ? 'Remote / WFH'
+                              : att.workMode),
                       style: TextStyle(
                         fontSize: 11,
                         fontWeight: FontWeight.w600,

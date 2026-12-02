@@ -33,6 +33,8 @@ class DashboardMetrics {
   final int notCheckedIn;
   final int todayWfh;
   final int inactiveStaff;
+  final int checkingCount;
+  final int checkedOutCount;
 
   DashboardMetrics({
     required this.presentToday,
@@ -46,6 +48,8 @@ class DashboardMetrics {
     this.notCheckedIn = 0,
     this.todayWfh = 0,
     this.inactiveStaff = 0,
+    this.checkingCount = 0,
+    this.checkedOutCount = 0,
   });
 }
 
@@ -270,8 +274,17 @@ class HRProvider extends ChangeNotifier {
   String attendanceSearchQuery = '';
   String attendanceDeptFilter = 'all'; // all, Tech, Telecalling
   String attendanceStatusFilter =
-      'all'; // all, Present, Late, Absent, On Leave, Not Checked In
+      'all'; // all, Present, Checking, Checked Out, Late, Half Day, Absent, On Leave
   String attendanceWorkModeFilter = 'all'; // all, Office, WFH
+  int apiCheckedOutCount = 0;
+
+  void setCheckedOutCount(int count) {
+    final normalized = count < 0 ? 0 : count;
+    if (apiCheckedOutCount != normalized) {
+      apiCheckedOutCount = normalized;
+      notifyListeners();
+    }
+  }
   DateTime? attendanceSelectedDate;
   DateTime? attendanceDateRangeStart;
   DateTime? attendanceDateRangeEnd;
@@ -286,6 +299,10 @@ class HRProvider extends ChangeNotifier {
   int attendanceTotalPages = 1;
   bool hasLoadedApiAttendance = false;
   List<Attendance> apiAttendanceRecords = [];
+  bool hasLoadedTodayAttendance = false;
+  List<Attendance> apiTodayAttendanceRecords = [];
+  List<LeaveRequest> _approvedLeavesCache = [];
+  List<Staff> _allEmployeesSnapshot = [];
   int _attendanceRequestVersion = 0;
   Timer? _attendanceSearchTimer;
   bool isLateArrivalsLoading = false;
@@ -635,22 +652,40 @@ class HRProvider extends ChangeNotifier {
       hasLoadedApiDashboard = false;
     }
 
+    // 1b. Live checked-out count from GET /api/hr/attendance/checked-out
+    try {
+      apiCheckedOutCount = await ApiService.getCheckedOutCount()
+          .timeout(const Duration(seconds: 4));
+    } catch (_) {}
+
     // 2. Live employee workforce from GET /api/hr/employees
     try {
       final liveEmployees =
           await ApiService.getEmployees().timeout(const Duration(seconds: 4));
       staffList = liveEmployees;
       employeeDirectory = liveEmployees;
+      _allEmployeesSnapshot = liveEmployees;
       hasLoadedApiEmployees = true;
     } catch (_) {}
 
     // 3. Live attendance records from GET /api/hr/attendance
     try {
+      final todayStr = _attendanceDateKey(_kolkataToday());
       final liveAttendance =
           await ApiService.getAttendance().timeout(const Duration(seconds: 4));
       apiAttendanceRecords = liveAttendance;
       attendanceList = liveAttendance;
       hasLoadedApiAttendance = true;
+
+      final todayPage = await ApiService.getAttendancePage(
+        page: 1,
+        limit: 100,
+        date: todayStr,
+        startDate: todayStr,
+        endDate: todayStr,
+      ).timeout(const Duration(seconds: 4));
+      apiTodayAttendanceRecords = todayPage.records;
+      hasLoadedTodayAttendance = true;
     } catch (_) {}
 
     // 4. Seed stable leave metrics from dashboard stats (pendingLeaves & approvedLeaves)
@@ -693,13 +728,9 @@ class HRProvider extends ChangeNotifier {
       hasLoadedApiTasks = true;
     } catch (_) {}
 
-    // 7. Live attendance requests (corrections & regularisations)
-    try {
-      final reqs = await ApiService.getAttendanceRequests(status: 'PENDING')
-          .timeout(const Duration(seconds: 4));
-      attendanceRequests = reqs;
-      hasLoadedAttendanceRequests = true;
-    } catch (_) {}
+    // 7. Live notifications across all categories (leaves, attendance requests,
+    // completed tasks, unresolved payroll conflicts, birthdays, and chat threads)
+    await loadNotifications(forceRefresh: true);
 
     isApiStaffLoading = false;
     isDashboardLoading = false;
@@ -1450,35 +1481,43 @@ class HRProvider extends ChangeNotifier {
     }
   }
 
+  LeaveRequest _copyLeaveWithStatus(
+    LeaveRequest old,
+    String status, {
+    String? reason,
+  }) {
+    return LeaveRequest(
+      id: old.id,
+      staffId: old.staffId,
+      fromDate: old.fromDate,
+      toDate: old.toDate,
+      reason: old.reason,
+      status: status,
+      employeeName: old.employeeName,
+      employeeEmail: old.employeeEmail,
+      department: old.department,
+      leaveType: old.leaveType,
+      daysCount: old.daysCount,
+      durationType: old.durationType,
+      halfDaySession: old.halfDaySession,
+      totalDays: old.totalDays,
+      submissionDate: old.submissionDate,
+      hasMedicalProof: old.hasMedicalProof,
+      medicalProofDocumentId: old.medicalProofDocumentId,
+      medicalProofUrl: old.medicalProofUrl,
+      medicalProofFileName: old.medicalProofFileName,
+      medicalProofFileType: old.medicalProofFileType,
+      approvedBy: _currentUser?.name ?? 'HR Manager',
+      approvedAt: DateTime.now().toIso8601String().split('T')[0],
+      rejectionReason: reason ?? old.rejectionReason,
+    );
+  }
+
   void _updateLocalLeave(String id, String status, {String? reason}) {
     final index = leaveRequests.indexWhere((r) => r.id == id);
     if (index != -1) {
       final old = leaveRequests[index];
-      leaveRequests[index] = LeaveRequest(
-        id: old.id,
-        staffId: old.staffId,
-        fromDate: old.fromDate,
-        toDate: old.toDate,
-        reason: old.reason,
-        status: status,
-        employeeName: old.employeeName,
-        employeeEmail: old.employeeEmail,
-        department: old.department,
-        leaveType: old.leaveType,
-        daysCount: old.daysCount,
-        durationType: old.durationType,
-        halfDaySession: old.halfDaySession,
-        totalDays: old.totalDays,
-        submissionDate: old.submissionDate,
-        hasMedicalProof: old.hasMedicalProof,
-        medicalProofDocumentId: old.medicalProofDocumentId,
-        medicalProofUrl: old.medicalProofUrl,
-        medicalProofFileName: old.medicalProofFileName,
-        medicalProofFileType: old.medicalProofFileType,
-        approvedBy: _currentUser?.name ?? 'HR Manager',
-        approvedAt: DateTime.now().toIso8601String().split('T')[0],
-        rejectionReason: reason ?? old.rejectionReason,
-      );
+      leaveRequests[index] = _copyLeaveWithStatus(old, status, reason: reason);
 
       if (status == 'Approved') {
         final staffIndex = staffList.indexWhere((s) => s.id == old.staffId);
@@ -1503,32 +1542,22 @@ class HRProvider extends ChangeNotifier {
 
     final apiIdx = apiLeaveRecords.indexWhere((r) => r.id == id);
     if (apiIdx != -1) {
-      final old = apiLeaveRecords[apiIdx];
-      apiLeaveRecords[apiIdx] = LeaveRequest(
-        id: old.id,
-        staffId: old.staffId,
-        fromDate: old.fromDate,
-        toDate: old.toDate,
-        reason: old.reason,
-        status: status,
-        employeeName: old.employeeName,
-        employeeEmail: old.employeeEmail,
-        department: old.department,
-        leaveType: old.leaveType,
-        daysCount: old.daysCount,
-        durationType: old.durationType,
-        halfDaySession: old.halfDaySession,
-        totalDays: old.totalDays,
-        submissionDate: old.submissionDate,
-        hasMedicalProof: old.hasMedicalProof,
-        medicalProofDocumentId: old.medicalProofDocumentId,
-        medicalProofUrl: old.medicalProofUrl,
-        medicalProofFileName: old.medicalProofFileName,
-        medicalProofFileType: old.medicalProofFileType,
-        approvedBy: _currentUser?.name ?? 'HR Manager',
-        approvedAt: DateTime.now().toIso8601String().split('T')[0],
-        rejectionReason: reason ?? old.rejectionReason,
-      );
+      apiLeaveRecords[apiIdx] =
+          _copyLeaveWithStatus(apiLeaveRecords[apiIdx], status, reason: reason);
+    }
+
+    final notifIdx = _notificationLeaves.indexWhere((r) => r.id == id);
+    if (notifIdx != -1) {
+      if (status.toLowerCase() == 'approved' ||
+          status.toLowerCase() == 'rejected') {
+        _notificationLeaves.removeAt(notifIdx);
+      } else {
+        _notificationLeaves[notifIdx] = _copyLeaveWithStatus(
+          _notificationLeaves[notifIdx],
+          status,
+          reason: reason,
+        );
+      }
     }
   }
 
@@ -1626,6 +1655,10 @@ class HRProvider extends ChangeNotifier {
   Future<bool> updateTaskStatus(String taskId, String newStatus) async {
     try {
       await ApiService.updateTask(taskId, status: newStatus.toLowerCase());
+      final lower = newStatus.toLowerCase();
+      if (hasLoadedNotificationTasks && lower != 'done') {
+        _notificationDoneTasks.removeWhere((t) => t.id == taskId);
+      }
       await loadTasks();
       return true;
     } catch (e) {
@@ -1651,6 +1684,7 @@ class HRProvider extends ChangeNotifier {
       // then let the backend GET below replace the list and its pagination data.
       tasksList.removeWhere((task) => task.id == taskId);
       apiTasksList.removeWhere((task) => task.id == taskId);
+      _notificationDoneTasks.removeWhere((task) => task.id == taskId);
       if (tasksTotal > 0) tasksTotal--;
       await loadTasks();
       return true;
@@ -1906,6 +1940,15 @@ class HRProvider extends ChangeNotifier {
       tasksTotalPages = pageResult.totalPages;
       tasksPage = pageResult.page;
       hasLoadedApiTasks = true;
+      if (backendStatus == null &&
+          backendDept == null &&
+          empIdQuery == null &&
+          targetPage == 1) {
+        _notificationDoneTasks = pageResult.tasks
+            .where((t) => t.status.toLowerCase() == 'done')
+            .toList();
+        hasLoadedNotificationTasks = true;
+      }
       tasksError = null;
       isTasksLoading = false;
       notifyListeners();
@@ -2150,6 +2193,25 @@ class HRProvider extends ChangeNotifier {
     _authenticatedUserId = null;
     _currentScreen = 'login';
     _selectedStaffId = null;
+    apiCheckedOutCount = 0;
+    hasLoadedTodayAttendance = false;
+    apiTodayAttendanceRecords = [];
+    _approvedLeavesCache = [];
+    _allEmployeesSnapshot = [];
+    _notificationLeaves = [];
+    hasLoadedNotificationLeaves = false;
+    _notificationDoneTasks = [];
+    hasLoadedNotificationTasks = false;
+    _notificationUnresolvedConflicts = [];
+    hasLoadedNotificationConflicts = false;
+    hasLoadedNotifications = false;
+    isNotificationsLoading = false;
+    attendanceRequests = [];
+    todayBirthdays = [];
+    hasLoadedApiBirthdays = false;
+    payrollConflicts = [];
+    departmentChatThreads = [];
+    _loadedApiDepartmentChatKeys.clear();
     loginError = '';
     isLoginLoading = false;
     ApiService.clearTokens();
@@ -2178,6 +2240,9 @@ class HRProvider extends ChangeNotifier {
     _currentScreen = screen;
     if (screen == 'departments') {
       fetchDepartments();
+    }
+    if (!isStaffUser && ApiService.hasToken) {
+      ensureNotificationsLoaded();
     }
     notifyListeners();
   }
@@ -2486,9 +2551,7 @@ class HRProvider extends ChangeNotifier {
   }
 
   void navigateToLeaveManagement({String? statusFilter}) {
-    if (statusFilter != null) {
-      leaveStatusFilter = statusFilter;
-    }
+    leaveStatusFilter = statusFilter ?? 'all';
     leavesPage = 1;
     setScreen('leave-management');
     if (hasLoadedApiLeaves) {
@@ -2496,23 +2559,32 @@ class HRProvider extends ChangeNotifier {
     }
   }
 
-  void navigateToAttendance({String? statusFilter, String? workMode}) {
-    if (statusFilter != null) {
-      attendanceStatusFilter = statusFilter;
+  void navigateToAttendance({
+    String? statusFilter,
+    String? workMode,
+    String tab = 'today',
+  }) {
+    attendanceTab = tab;
+    if (tab == 'today') {
+      attendanceSelectedDate = null;
+      attendanceDateRangeStart = null;
+      attendanceDateRangeEnd = null;
     }
-    if (workMode != null) {
-      attendanceWorkModeFilter = workMode;
-    }
+    attendanceStatusFilter = statusFilter ?? 'all';
+    attendanceWorkModeFilter = workMode ?? 'all';
+    attendancePage = 1;
     setScreen('attendance');
   }
 
+  void navigateToChecking() =>
+      navigateToAttendance(statusFilter: 'Checking', workMode: 'all');
+
+  void navigateToNotCheckedIn() =>
+      navigateToAttendance(statusFilter: 'Not Checked In', workMode: 'all');
+
   void navigateToEmployees({String? statusFilter, String? deptFilter}) {
-    if (statusFilter != null) {
-      employeeStatusFilter = statusFilter;
-    }
-    if (deptFilter != null) {
-      employeeDeptFilter = deptFilter;
-    }
+    employeeStatusFilter = statusFilter ?? 'all';
+    employeeDeptFilter = deptFilter ?? 'all';
     setScreen('employees');
   }
 
@@ -3311,6 +3383,18 @@ class HRProvider extends ChangeNotifier {
       leavesTotalPages = result.totalPages;
       leavesPage = result.page;
       hasLoadedApiLeaves = true;
+      if (backendStatus == null &&
+          backendType == null &&
+          startDate == null &&
+          endDate == null &&
+          empIdQuery == null &&
+          targetPage == 1) {
+        _notificationLeaves = result.leaves.where((l) {
+          final st = l.status.toLowerCase();
+          return st == 'pending' || st == 'cancelled';
+        }).toList();
+        hasLoadedNotificationLeaves = true;
+      }
       leavesError = null;
       isLeavesLoading = false;
       notifyListeners();
@@ -3357,6 +3441,7 @@ class HRProvider extends ChangeNotifier {
 
       // Compute on-leave-today: approved leaves whose date window covers today.
       final approvedPage = results[3];
+      _approvedLeavesCache = approvedPage.leaves;
       companyOnLeaveTodayCount = approvedPage.leaves.where((l) {
         try {
           final start = DateTime.parse(l.fromDate);
@@ -3450,10 +3535,15 @@ class HRProvider extends ChangeNotifier {
           attendanceStatusFilter.toLowerCase() != 'all' &&
           attendanceStatusFilter.toLowerCase() != 'all statuses') {
         final cleanStatus = attendanceStatusFilter.trim();
-        if (cleanStatus.toLowerCase() == 'present' ||
-            cleanStatus.toLowerCase() == 'checked out') {
+        final statusLower = cleanStatus.toLowerCase();
+        if (statusLower == 'checking' ||
+            statusLower == 'checked in' ||
+            statusLower == 'checked out' ||
+            statusLower == 'not checked in') {
+          backendStatus = null;
+        } else if (statusLower == 'present') {
           backendStatus = 'PRESENT';
-        } else if (cleanStatus.toLowerCase() == 'late') {
+        } else if (statusLower == 'late') {
           backendStatus = 'LATE';
         } else if (cleanStatus.toLowerCase() == 'absent') {
           backendStatus = 'ABSENT';
@@ -3518,9 +3608,43 @@ class HRProvider extends ChangeNotifier {
         }
       }
 
+      final statusLowerForLimit = attendanceStatusFilter.trim().toLowerCase();
+      final isClientFilteredStatus = statusLowerForLimit == 'checking' ||
+          statusLowerForLimit == 'checked in' ||
+          statusLowerForLimit == 'checked out' ||
+          statusLowerForLimit == 'not checked in';
+      final effectiveLimit = isClientFilteredStatus ? 100 : attendanceLimit;
+
+      if (statusLowerForLimit == 'not checked in') {
+        if (!hasLoadedApiEmployees ||
+            _allEmployeesSnapshot.isEmpty ||
+            employeeDirectory.isEmpty) {
+          try {
+            final liveEmployees = await ApiService.getEmployees();
+            if (_attendanceRequestVersion != currentVersion) return;
+            if (liveEmployees.isNotEmpty) {
+              _allEmployeesSnapshot = liveEmployees;
+              employeeDirectory = liveEmployees;
+              hasLoadedApiEmployees = true;
+            }
+          } catch (_) {}
+        }
+        if (!_hasLoadedLeaveMetrics && _approvedLeavesCache.isEmpty) {
+          try {
+            final approvedPage = await ApiService.getLeavesPage(
+              status: 'APPROVED',
+              limit: 100,
+              page: 1,
+            );
+            if (_attendanceRequestVersion != currentVersion) return;
+            _approvedLeavesCache = approvedPage.leaves;
+          } catch (_) {}
+        }
+      }
+
       final result = await ApiService.getAttendancePage(
         page: targetPage,
-        limit: attendanceLimit,
+        limit: effectiveLimit,
         employeeId: empIdQuery,
         department: backendDept,
         search: attendanceSearchQuery.trim().isEmpty
@@ -3540,6 +3664,17 @@ class HRProvider extends ChangeNotifier {
       attendanceTotalPages = result.totalPages;
       attendancePage = result.page;
       hasLoadedApiAttendance = true;
+      if (attendanceTab == 'today' &&
+          attendanceSelectedDate == null &&
+          backendStatus == null &&
+          backendDept == null &&
+          backendWorkMode == null &&
+          empIdQuery == null &&
+          attendanceSearchQuery.trim().isEmpty &&
+          targetPage == 1) {
+        apiTodayAttendanceRecords = result.records;
+        hasLoadedTodayAttendance = true;
+      }
       attendanceError = null;
       isAttendanceLoading = false;
       notifyListeners();
@@ -3783,10 +3918,31 @@ class HRProvider extends ChangeNotifier {
       final resigned =
           (apiDashboardMetrics!['resignedLast30Days'] as num?)?.toInt() ??
               inactive;
-      final notCheckedIn =
-          (apiDashboardMetrics!['notCheckedIn'] as num?)?.toInt() ??
+      final hasLocalNotCheckedInSnapshot =
+          ((hasLoadedApiEmployees &&
+                      (_allEmployeesSnapshot.isNotEmpty ||
+                          employeeDirectory.isNotEmpty ||
+                          staffList.isNotEmpty)) ||
+                  (_isTestModeSeeded && staffList.isNotEmpty)) &&
+              hasLoadedTodayAttendance;
+      final notCheckedIn = hasLocalNotCheckedInSnapshot
+          ? _notCheckedInStaffForDate(_kolkataToday()).length
+          : ((apiDashboardMetrics!['notCheckedIn'] as num?)?.toInt() ??
               ((active - onLeaveToday - present) > 0
                   ? (active - onLeaveToday - present)
+                  : 0));
+      final checkedOutCount =
+          (apiDashboardMetrics!['checkedOutCount'] as num?)?.toInt() ??
+              (apiDashboardMetrics!['todayCheckedOut'] as num?)?.toInt() ??
+              (apiDashboardMetrics!['checkedOut'] as num?)?.toInt() ??
+              apiCheckedOutCount;
+      final checkingCount =
+          (apiDashboardMetrics!['todayCheckedIn'] as num?)?.toInt() ??
+              (apiDashboardMetrics!['checkingCount'] as num?)?.toInt() ??
+              (apiDashboardMetrics!['checkedInCount'] as num?)?.toInt() ??
+              (apiDashboardMetrics!['checking'] as num?)?.toInt() ??
+              ((present - checkedOutCount) > 0
+                  ? (present - checkedOutCount)
                   : 0);
 
       return DashboardMetrics(
@@ -3801,6 +3957,8 @@ class HRProvider extends ChangeNotifier {
         notCheckedIn: notCheckedIn,
         todayWfh: todayWfh,
         inactiveStaff: inactive,
+        checkingCount: checkingCount,
+        checkedOutCount: checkedOutCount,
       );
     }
 
@@ -3820,9 +3978,11 @@ class HRProvider extends ChangeNotifier {
       final pendingLeaves = leaveRequests
           .where((r) => r.status.toLowerCase() == 'pending')
           .length;
-      final notCheckedIn = activeCount - presentToday - onLeaveToday > 0
-          ? activeCount - presentToday - onLeaveToday
-          : 0;
+      final notCheckedIn = _notCheckedInStaffForDate(_kolkataToday()).length;
+      final checkedOutCount =
+          attendanceList.where(_isCheckedOutAttendance).length;
+      final checkingCount =
+          attendanceList.where(_isCheckingAttendance).length;
 
       return DashboardMetrics(
         presentToday: presentToday > 0 ? presentToday : attendanceList.length,
@@ -3838,6 +3998,8 @@ class HRProvider extends ChangeNotifier {
         notCheckedIn: notCheckedIn,
         todayWfh: wfhCount,
         inactiveStaff: inactiveCount,
+        checkingCount: checkingCount,
+        checkedOutCount: checkedOutCount,
       );
     }
 
@@ -3853,6 +4015,8 @@ class HRProvider extends ChangeNotifier {
       notCheckedIn: 0,
       todayWfh: 0,
       inactiveStaff: 0,
+      checkingCount: 0,
+      checkedOutCount: 0,
     );
   }
 
@@ -4123,6 +4287,192 @@ class HRProvider extends ChangeNotifier {
   String? attendanceRequestsError;
   bool hasLoadedAttendanceRequests = false;
 
+  // Decoupled unfiltered snapshots for AppBar bell & Notifications screen.
+  // Screen-level filters (Leave Management, Tasks, Payroll Conflicts) must never
+  // wipe out unread AppBar notifications or badge counts.
+  List<LeaveRequest> _notificationLeaves = [];
+  bool hasLoadedNotificationLeaves = false;
+  List<Task> _notificationDoneTasks = [];
+  bool hasLoadedNotificationTasks = false;
+  List<PayrollConflict> _notificationUnresolvedConflicts = [];
+  bool hasLoadedNotificationConflicts = false;
+  bool isNotificationsLoading = false;
+  bool hasLoadedNotifications = false;
+
+  void ensureNotificationsLoaded() {
+    if (isStaffUser || !ApiService.hasToken) return;
+    if (hasLoadedNotifications || isNotificationsLoading) return;
+    unawaited(loadNotifications());
+  }
+
+  Future<void> loadNotifications({bool forceRefresh = false}) async {
+    if (isStaffUser) return;
+    if (isNotificationsLoading) return;
+    if (!forceRefresh && hasLoadedNotifications) return;
+
+    isNotificationsLoading = true;
+    notifyListeners();
+
+    try {
+      await Future.wait([
+        // 1. Pending & Cancelled Leaves (independent of Leave Management filters)
+        () async {
+          try {
+            final results = await Future.wait([
+              ApiService.getLeavesPage(status: 'PENDING', limit: 100, page: 1)
+                  .timeout(const Duration(seconds: 4)),
+              ApiService.getLeavesPage(status: 'CANCELLED', limit: 50, page: 1)
+                  .timeout(const Duration(seconds: 4)),
+            ]);
+            final Map<String, LeaveRequest> byId = {};
+            for (final page in results) {
+              for (final leave in page.leaves) {
+                final st = leave.status.toLowerCase();
+                if (st == 'pending' || st == 'cancelled') {
+                  byId[leave.id] = leave;
+                }
+              }
+            }
+            _notificationLeaves = byId.values.toList();
+            hasLoadedNotificationLeaves = true;
+          } catch (_) {}
+        }(),
+        // 2. Pending Attendance Correction & Regularisation Requests
+        () async {
+          try {
+            final reqs = await ApiService.getAttendanceRequests(status: 'PENDING')
+                .timeout(const Duration(seconds: 4));
+            attendanceRequests = reqs;
+            hasLoadedAttendanceRequests = true;
+            attendanceRequestsError = null;
+          } catch (_) {}
+        }(),
+        // 3. Completed Tasks (independent of Tasks screen filters)
+        () async {
+          try {
+            final taskPage = await ApiService.getTasksPage(
+              status: 'done',
+              limit: 100,
+              page: 1,
+            ).timeout(const Duration(seconds: 4));
+            _notificationDoneTasks = taskPage.tasks
+                .where((t) => t.status.toLowerCase() == 'done')
+                .toList();
+            hasLoadedNotificationTasks = true;
+          } catch (_) {}
+        }(),
+        // 4. Unresolved Payroll Conflicts (independent of Payroll screen filters)
+        () async {
+          try {
+            final today = _kolkataToday();
+            final conflictsResult = await ApiService.getPayrollConflicts(
+              month: today.month,
+              year: today.year,
+              status: 'UNRESOLVED',
+              page: 1,
+              limit: 100,
+            ).timeout(const Duration(seconds: 4));
+            _notificationUnresolvedConflicts = conflictsResult.conflicts
+                .where((c) => c.status.toUpperCase() == 'UNRESOLVED')
+                .toList();
+            hasLoadedNotificationConflicts = true;
+          } catch (_) {}
+        }(),
+        // 5. Today's Birthdays
+        () async {
+          if (ApiService.hasToken || hasLoadedApiBirthdays) {
+            await fetchBirthdays(isStaff: false, forceRefresh: forceRefresh);
+          }
+        }(),
+        // 6. Unread Department Chat Threads
+        _seedDepartmentChatThreadsForNotifications(forceRefresh: forceRefresh),
+      ]);
+      hasLoadedNotifications = true;
+    } finally {
+      isNotificationsLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> _seedDepartmentChatThreadsForNotifications({
+    bool forceRefresh = false,
+  }) async {
+    if (!ApiService.hasToken) return;
+    try {
+      if (departments.isEmpty) {
+        final liveDepts = await ApiService.getDepartments()
+            .timeout(const Duration(seconds: 4));
+        if (liveDepts.isNotEmpty) {
+          departments = DepartmentHelper.deduplicateDepartments(liveDepts);
+        }
+      }
+
+      final keys = <String>{};
+      for (final dept in departments) {
+        final rawKey = dept.deptKey.isNotEmpty ? dept.deptKey : dept.title;
+        final canonical = DepartmentHelper.normalize(rawKey);
+        if (canonical.isNotEmpty) {
+          keys.add(canonical);
+        }
+      }
+      if (keys.isEmpty) {
+        keys.addAll(['tech', 'telecalling']);
+      }
+
+      for (final canonicalKey in keys) {
+        if (!forceRefresh && _loadedApiDepartmentChatKeys.contains(canonicalKey)) {
+          continue;
+        }
+        if (canonicalKey == activeDepartmentChatKey &&
+            _loadedApiDepartmentChatKeys.contains(canonicalKey)) {
+          continue;
+        }
+        try {
+          final result = await ApiService.getDepartmentMessagesPaginated(
+            canonicalKey,
+            page: 1,
+            limit: 20,
+            isStaff: isStaffUser,
+          ).timeout(const Duration(seconds: 4));
+          final idx = departmentChatThreads.indexWhere(
+            (d) => DepartmentHelper.normalize(d.departmentKey) == canonicalKey,
+          );
+          if (idx != -1) {
+            final thread = departmentChatThreads[idx];
+            if (thread.messages.isEmpty && result.messages.isNotEmpty) {
+              departmentChatThreads = [
+                ...departmentChatThreads.sublist(0, idx),
+                thread.copyWith(messages: result.messages),
+                ...departmentChatThreads.sublist(idx + 1),
+              ];
+            }
+          } else {
+            final staffSource =
+                employeeDirectory.isNotEmpty ? employeeDirectory : staffList;
+            final newThread = DepartmentChatThread(
+              departmentKey: canonicalKey,
+              departmentName: canonicalKey == 'tech'
+                  ? 'Tech & Engineering'
+                  : (canonicalKey.contains('tele')
+                      ? 'Telecalling & Client Relations'
+                      : DepartmentHelper.toSupportedCanonicalName(canonicalKey)),
+              icon: canonicalKey == 'tech' ? '💻' : '📞',
+              memberIds: staffSource
+                  .where((s) => s.department
+                      .toLowerCase()
+                      .contains(canonicalKey.toLowerCase()))
+                  .map((s) => s.id)
+                  .toList(),
+              messages: result.messages,
+            );
+            departmentChatThreads = [...departmentChatThreads, newThread];
+          }
+          _loadedApiDepartmentChatKeys.add(canonicalKey);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
   Future<void> loadAttendanceRequests({bool silent = false}) async {
     if (!silent) {
       isAttendanceRequestsLoading = true;
@@ -4143,6 +4493,15 @@ class HRProvider extends ChangeNotifier {
 
   /// Actionable pending leave requests for administrator notification
   List<LeaveRequest> get pendingLeaveRequests {
+    if (hasLoadedNotificationLeaves) {
+      final combined = <String, LeaveRequest>{
+        for (final l in leaveRequests)
+          if (l.status.toLowerCase() == 'pending') l.id: l,
+        for (final l in _notificationLeaves)
+          if (l.status.toLowerCase() == 'pending') l.id: l,
+      };
+      return combined.values.toList();
+    }
     if (hasLoadedApiLeaves) {
       return apiLeaveRecords
           .where((r) => r.status.toLowerCase() == 'pending')
@@ -4162,7 +4521,9 @@ class HRProvider extends ChangeNotifier {
     for (final l in leaveRequests) {
       leavesMap[l.id] = l;
     }
-    for (final l in apiLeaveRecords) {
+    for (final l in (hasLoadedNotificationLeaves
+        ? _notificationLeaves
+        : apiLeaveRecords)) {
       leavesMap[l.id] = l;
     }
     final allLeaves = leavesMap.values.toList();
@@ -4264,8 +4625,21 @@ class HRProvider extends ChangeNotifier {
     }
 
     // 3. Staff Task Updates (Completed tasks requiring admin review)
-    final allTasks = tasksList.isNotEmpty ? tasksList : apiTasksList;
-    for (final task in allTasks) {
+    final Map<String, Task> taskMap = {};
+    if (hasLoadedNotificationTasks) {
+      for (final t in tasksList) {
+        if (t.status.toLowerCase() == 'done') taskMap[t.id] = t;
+      }
+      for (final t in _notificationDoneTasks) {
+        if (t.status.toLowerCase() == 'done') taskMap[t.id] = t;
+      }
+    } else {
+      final allTasks = tasksList.isNotEmpty ? tasksList : apiTasksList;
+      for (final t in allTasks) {
+        if (t.status.toLowerCase() == 'done') taskMap[t.id] = t;
+      }
+    }
+    for (final task in taskMap.values) {
       if (task.status.toLowerCase() == 'done') {
         final taskId = 'task_done_${task.id}';
         final isRead = _readNotificationIds.contains(taskId);
@@ -4310,7 +4684,10 @@ class HRProvider extends ChangeNotifier {
     }
 
     // 5. Unresolved Payroll Conflicts
-    for (final conflict in payrollConflicts.where((c) => c.status.toUpperCase() == 'UNRESOLVED')) {
+    final conflictSource = hasLoadedNotificationConflicts
+        ? _notificationUnresolvedConflicts
+        : payrollConflicts;
+    for (final conflict in conflictSource.where((c) => c.status.toUpperCase() == 'UNRESOLVED')) {
       final id = 'conflict_${conflict.id}';
       final isRead = _readNotificationIds.contains(id);
       final empName = conflict.employeeName.isNotEmpty ? conflict.employeeName : conflict.employeeId;
@@ -4402,6 +4779,14 @@ class HRProvider extends ChangeNotifier {
     _userReadNotificationIds.clear();
     _readNotificationIds.clear();
     attendanceRequests.clear();
+    _notificationLeaves.clear();
+    hasLoadedNotificationLeaves = false;
+    _notificationDoneTasks.clear();
+    hasLoadedNotificationTasks = false;
+    _notificationUnresolvedConflicts.clear();
+    hasLoadedNotificationConflicts = false;
+    hasLoadedNotifications = false;
+    isNotificationsLoading = false;
     notifyListeners();
   }
 
@@ -4506,6 +4891,15 @@ class HRProvider extends ChangeNotifier {
       }
     }
 
+    if (hasLoadedNotificationLeaves) {
+      final nIdx = _notificationLeaves.indexWhere((l) => l.id == leaveId);
+      if (nIdx != -1) {
+        _notificationLeaves[nIdx] = newLeave;
+      } else {
+        _notificationLeaves.insert(0, newLeave);
+      }
+    }
+
     notifyListeners();
   }
 
@@ -4544,6 +4938,14 @@ class HRProvider extends ChangeNotifier {
           reason: existing.reason,
           status: 'cancelled',
         );
+      }
+    }
+
+    if (hasLoadedNotificationLeaves) {
+      final nIdx = _notificationLeaves.indexWhere((l) => l.id == leaveId);
+      if (nIdx != -1) {
+        _notificationLeaves[nIdx] =
+            _copyLeaveWithStatus(_notificationLeaves[nIdx], 'cancelled');
       }
     }
 
@@ -4588,6 +4990,15 @@ class HRProvider extends ChangeNotifier {
       apiTasksList[aIdx] = updatedTask;
     } else {
       apiTasksList.insert(0, updatedTask);
+    }
+
+    if (hasLoadedNotificationTasks) {
+      final nIdx = _notificationDoneTasks.indexWhere((t) => t.id == taskId);
+      if (nIdx != -1) {
+        _notificationDoneTasks[nIdx] = updatedTask;
+      } else {
+        _notificationDoneTasks.insert(0, updatedTask);
+      }
     }
 
     notifyListeners();
@@ -4637,7 +5048,239 @@ class HRProvider extends ChangeNotifier {
         .length;
   }
 
+  bool _isCheckedOutAttendance(Attendance a) {
+    final statusLower = a.status.toLowerCase();
+    final rawUpper = a.rawStatus.toUpperCase();
+    final checkOut = a.checkOutTime?.trim() ?? '';
+    return statusLower == 'checked out' ||
+        rawUpper == 'CHECKED_OUT' ||
+        rawUpper == 'CHECKED OUT' ||
+        (checkOut.isNotEmpty && checkOut != 'Active' && checkOut != '—');
+  }
+
+  bool _isCheckingAttendance(Attendance a) {
+    if (_isCheckedOutAttendance(a)) return false;
+    final statusLower = a.status.toLowerCase();
+    final rawUpper = a.rawStatus.toUpperCase();
+    if (statusLower == 'absent' ||
+        statusLower == 'on leave' ||
+        rawUpper == 'ABSENT' ||
+        rawUpper == 'LEAVE') {
+      return false;
+    }
+    final checkIn = a.checkInTime?.trim() ?? '';
+    return statusLower == 'present' ||
+        statusLower == 'half day' ||
+        statusLower == 'late' ||
+        rawUpper == 'PRESENT' ||
+        rawUpper == 'HALF_DAY' ||
+        rawUpper == 'LATE' ||
+        (checkIn.isNotEmpty && checkIn != '—');
+  }
+
+  bool _matchesAttendanceStatus(Attendance a, String filter) {
+    final f = filter.trim().toLowerCase();
+    if (f == 'all' || f == 'all statuses' || f.isEmpty) return true;
+    if (f == 'checking' || f == 'checked in') {
+      return _isCheckingAttendance(a);
+    }
+    if (f == 'checked out') {
+      return _isCheckedOutAttendance(a);
+    }
+    if (f == 'late') {
+      return a.isLate || a.status.toLowerCase() == 'late';
+    }
+    if (f == 'half day' || f == 'half_day') {
+      return a.status.toLowerCase() == 'half day' || a.rawStatus == 'HALF_DAY';
+    }
+    if (f == 'present') {
+      return a.status.toLowerCase() == 'present' ||
+          a.status.toLowerCase() == 'checked out' ||
+          a.rawStatus == 'PRESENT';
+    }
+    return a.status.toLowerCase() == f;
+  }
+
+  bool _isPresentOrCheckedInAttendance(Attendance a) {
+    final statusLower = a.status.trim().toLowerCase();
+    final rawUpper = a.rawStatus.trim().toUpperCase();
+    if (statusLower == 'absent' ||
+        statusLower == 'on leave' ||
+        statusLower == 'not checked in' ||
+        rawUpper == 'ABSENT' ||
+        rawUpper == 'LEAVE' ||
+        rawUpper == 'NOT_CHECKED_IN') {
+      return false;
+    }
+    return _isCheckingAttendance(a) ||
+        _isCheckedOutAttendance(a) ||
+        statusLower == 'present' ||
+        statusLower == 'half day' ||
+        rawUpper == 'PRESENT' ||
+        rawUpper == 'HALF_DAY';
+  }
+
+  bool _leaveMatchesStaff(LeaveRequest leave, Staff staff) {
+    final leaveStaffId = leave.staffId.trim();
+    if (leaveStaffId.isNotEmpty) {
+      if (leaveStaffId == staff.id.trim()) return true;
+      if (staff.employeeId.trim().isNotEmpty &&
+          leaveStaffId.toUpperCase() == staff.employeeId.trim().toUpperCase()) {
+        return true;
+      }
+    }
+    return leave.employeeName.trim().isNotEmpty &&
+        staff.name.trim().isNotEmpty &&
+        leave.employeeName.trim().toLowerCase() ==
+            staff.name.trim().toLowerCase();
+  }
+
+  bool _isStaffOnApprovedLeaveOnDate(Staff staff, DateTime targetDate) {
+    final todayKey = _attendanceDateKey(_kolkataToday());
+    final targetKey = _attendanceDateKey(targetDate);
+    if (targetKey == todayKey && staff.onLeaveToday) {
+      return true;
+    }
+    final targetDay =
+        DateTime(targetDate.year, targetDate.month, targetDate.day);
+    final List<LeaveRequest> leaveSource;
+    if (_approvedLeavesCache.isNotEmpty) {
+      leaveSource = _approvedLeavesCache;
+    } else if (hasLoadedApiLeaves) {
+      leaveSource = apiLeaveRecords;
+    } else if (_isTestModeSeeded && !ApiService.hasToken) {
+      leaveSource = leaveRequests;
+    } else {
+      leaveSource = const [];
+    }
+    for (final leave in leaveSource) {
+      if (leave.status.trim().toLowerCase() != 'approved') continue;
+      if (!_leaveMatchesStaff(leave, staff)) continue;
+      try {
+        final start = DateTime.parse(leave.fromDate.split('T')[0]);
+        final end = DateTime.parse(leave.toDate.split('T')[0]);
+        final s = DateTime(start.year, start.month, start.day);
+        final e = DateTime(end.year, end.month, end.day);
+        if (!targetDay.isBefore(s) && !targetDay.isAfter(e)) {
+          return true;
+        }
+      } catch (_) {}
+    }
+    return false;
+  }
+
+  List<Staff> _notCheckedInStaffForDate(DateTime targetDate) {
+    final targetKey = _attendanceDateKey(targetDate);
+    final todayKey = _attendanceDateKey(_kolkataToday());
+    final List<Staff> staffSource;
+    if (hasLoadedApiEmployees || ApiService.hasToken) {
+      staffSource = _allEmployeesSnapshot.isNotEmpty
+          ? _allEmployeesSnapshot
+          : (employeeDirectory.isNotEmpty ? employeeDirectory : staffList);
+    } else if (_isTestModeSeeded) {
+      staffSource = staffList;
+    } else {
+      staffSource = const [];
+    }
+
+    final activeStaff = staffSource
+        .where((s) => s.status.trim().toLowerCase() == 'active')
+        .toList();
+    if (activeStaff.isEmpty) return const [];
+
+    final List<Attendance> attendanceSource;
+    if (targetKey == todayKey && hasLoadedTodayAttendance) {
+      attendanceSource = apiTodayAttendanceRecords;
+    } else if (hasLoadedApiAttendance) {
+      attendanceSource = apiAttendanceRecords;
+    } else if (_isTestModeSeeded && !ApiService.hasToken) {
+      attendanceSource = attendanceList;
+    } else {
+      attendanceSource = const [];
+    }
+
+    final checkedInRecords = attendanceSource.where((a) {
+      if (!_isPresentOrCheckedInAttendance(a)) return false;
+      final rowDate = a.date.contains('T') ? a.date.split('T')[0] : a.date;
+      return rowDate == targetKey;
+    }).toList();
+
+    return activeStaff.where((staff) {
+      final hasCheckedIn =
+          checkedInRecords.any((a) => a.matchesStaff(staff));
+      if (hasCheckedIn) return false;
+      if (_isStaffOnApprovedLeaveOnDate(staff, targetDate)) return false;
+      return true;
+    }).toList();
+  }
+
+  List<Attendance> _buildNotCheckedInAttendanceRows() {
+    final targetDate = attendanceSelectedDate ?? _kolkataToday();
+    final targetKey = _attendanceDateKey(targetDate);
+    final missingStaff = _notCheckedInStaffForDate(targetDate);
+
+    return missingStaff.map((staff) {
+      final mode =
+          staff.workMode.trim().isEmpty ? 'Office' : staff.workMode.trim();
+      return Attendance(
+        id: 'not_checked_in_${staff.id}',
+        staffId: staff.id,
+        employeeId: staff.employeeId,
+        date: targetKey,
+        checkInTime: null,
+        checkOutTime: null,
+        workedDuration: '0h',
+        breakDuration: '0m',
+        isLate: false,
+        employeeName: staff.name,
+        department: staff.department,
+        designation: staff.designation,
+        status: 'Not Checked In',
+        rawStatus: 'NOT_CHECKED_IN',
+        workMode: mode,
+        location: '—',
+        remarks: 'Pending morning check-in',
+        workingHours: 0.0,
+      );
+    }).where((a) {
+      final matchesQuery = attendanceSearchQuery.isEmpty ||
+          a.employeeName
+              .toLowerCase()
+              .contains(attendanceSearchQuery.toLowerCase()) ||
+          a.department
+              .toLowerCase()
+              .contains(attendanceSearchQuery.toLowerCase()) ||
+          a.staffId
+              .toLowerCase()
+              .contains(attendanceSearchQuery.toLowerCase()) ||
+          a.employeeId
+              .toLowerCase()
+              .contains(attendanceSearchQuery.toLowerCase());
+
+      final matchesDept = attendanceDeptFilter == 'all' ||
+          DepartmentHelper.areSameDepartment(
+              a.department, attendanceDeptFilter) ||
+          a.department.toLowerCase() == attendanceDeptFilter.toLowerCase();
+
+      bool matchesWorkMode = true;
+      if (attendanceWorkModeFilter != 'all') {
+        matchesWorkMode =
+            a.workMode.toLowerCase() == attendanceWorkModeFilter.toLowerCase();
+      }
+
+      return matchesQuery && matchesDept && matchesWorkMode;
+    }).toList();
+  }
+
   List<Attendance> get filteredAttendanceList {
+    if (attendanceStatusFilter.trim().toLowerCase() == 'not checked in') {
+      if (hasLoadedApiEmployees ||
+          (_isTestModeSeeded && attendanceError == null && !ApiService.hasToken)) {
+        return _buildNotCheckedInAttendanceRows();
+      }
+      return const [];
+    }
+
     if (hasLoadedApiAttendance) {
       final sourceList = apiAttendanceRecords;
       return sourceList.where((a) {
@@ -4659,24 +5302,8 @@ class HRProvider extends ChangeNotifier {
             (attendanceDeptFilter.toLowerCase().contains('tele') &&
                 a.department.toLowerCase().contains('tele'));
 
-        bool matchesStatus = true;
-        if (attendanceStatusFilter != 'all') {
-          if (attendanceStatusFilter.toLowerCase() == 'late') {
-            matchesStatus = a.isLate || a.status.toLowerCase() == 'late';
-          } else if (attendanceStatusFilter.toLowerCase() == 'half day' ||
-              attendanceStatusFilter.toLowerCase() == 'half_day') {
-            matchesStatus = a.status.toLowerCase() == 'half day' ||
-                a.rawStatus == 'HALF_DAY';
-          } else if (attendanceStatusFilter.toLowerCase() == 'present' ||
-              attendanceStatusFilter.toLowerCase() == 'checked out') {
-            matchesStatus = a.status.toLowerCase() == 'present' ||
-                a.status.toLowerCase() == 'checked out' ||
-                a.rawStatus == 'PRESENT';
-          } else {
-            matchesStatus =
-                a.status.toLowerCase() == attendanceStatusFilter.toLowerCase();
-          }
-        }
+        final matchesStatus =
+            _matchesAttendanceStatus(a, attendanceStatusFilter);
 
         bool matchesWorkMode = true;
         if (attendanceWorkModeFilter != 'all') {
@@ -4706,11 +5333,7 @@ class HRProvider extends ChangeNotifier {
       final matchesDept = attendanceDeptFilter == 'all' ||
           a.department.toLowerCase() == attendanceDeptFilter.toLowerCase();
 
-      bool matchesStatus = true;
-      if (attendanceStatusFilter != 'all') {
-        matchesStatus =
-            a.status.toLowerCase() == attendanceStatusFilter.toLowerCase();
-      }
+      final matchesStatus = _matchesAttendanceStatus(a, attendanceStatusFilter);
 
       bool matchesWorkMode = true;
       if (attendanceWorkModeFilter != 'all') {
@@ -5427,6 +6050,14 @@ class HRProvider extends ChangeNotifier {
       conflictsPage = result.page;
       conflictsUnresolvedTotal = result.unresolvedTotal;
       hasLoadedConflicts = true;
+      if (conflictsStatusFilter == 'all' &&
+          payrollDepartment == 'all' &&
+          targetPage == 1) {
+        _notificationUnresolvedConflicts = result.conflicts
+            .where((c) => c.status.toUpperCase() == 'UNRESOLVED')
+            .toList();
+        hasLoadedNotificationConflicts = true;
+      }
       isConflictsLoading = false;
       notifyListeners();
     } catch (e) {
@@ -5469,6 +6100,7 @@ class HRProvider extends ChangeNotifier {
     try {
       await ApiService.resolvePayrollConflict(conflictId,
           decision: decision, reason: reason);
+      _notificationUnresolvedConflicts.removeWhere((c) => c.id == conflictId);
       await loadConflicts(page: conflictsPage);
       await loadPayroll();
       return true;
