@@ -1101,6 +1101,12 @@ class DailyUpdate {
   final String updateText;
   final String? createdAt;
 
+  /// Backend review workflow: 'PENDING' or 'REVIEWED'.
+  final String reviewStatus;
+
+  /// HR comments + staff replies on this update.
+  final int commentCount;
+
   DailyUpdate({
     required this.id,
     required this.staffId,
@@ -1111,7 +1117,25 @@ class DailyUpdate {
     required this.date,
     required this.updateText,
     this.createdAt,
+    this.reviewStatus = 'PENDING',
+    this.commentCount = 0,
   });
+
+  bool get isReviewed => reviewStatus == 'REVIEWED';
+
+  DailyUpdate copyWith({String? reviewStatus, int? commentCount}) => DailyUpdate(
+        id: id,
+        staffId: staffId,
+        employeeId: employeeId,
+        employeeName: employeeName,
+        department: department,
+        title: title,
+        date: date,
+        updateText: updateText,
+        createdAt: createdAt,
+        reviewStatus: reviewStatus ?? this.reviewStatus,
+        commentCount: commentCount ?? this.commentCount,
+      );
 
   factory DailyUpdate.fromJson(Map<String, dynamic> json) {
     final employee = json['employee'] is Map
@@ -1152,6 +1176,11 @@ class DailyUpdate {
           json['description']?.toString() ??
           '',
       createdAt: createdAt,
+      reviewStatus:
+          (json['reviewStatus']?.toString() ?? 'PENDING').toUpperCase(),
+      commentCount: json['commentCount'] is num
+          ? (json['commentCount'] as num).toInt()
+          : int.tryParse(json['commentCount']?.toString() ?? '') ?? 0,
     );
   }
 
@@ -1167,6 +1196,45 @@ class DailyUpdate {
       'updateText': updateText,
       if (createdAt != null) 'createdAt': createdAt,
     };
+  }
+}
+
+/// HR comment or staff reply on a daily work update.
+class DailyUpdateComment {
+  final String id;
+  final String? parentId;
+  final String text;
+  final String authorName;
+
+  /// 'HR', 'SUPER_ADMIN' or 'STAFF'.
+  final String authorRole;
+  final bool isEdited;
+  final DateTime? createdAt;
+
+  const DailyUpdateComment({
+    required this.id,
+    this.parentId,
+    required this.text,
+    this.authorName = '',
+    this.authorRole = '',
+    this.isEdited = false,
+    this.createdAt,
+  });
+
+  bool get isFromHR => authorRole == 'HR' || authorRole == 'SUPER_ADMIN';
+
+  factory DailyUpdateComment.fromJson(Map<String, dynamic> json) {
+    final parent = json['parentId']?.toString();
+    return DailyUpdateComment(
+      id: json['id']?.toString() ?? json['_id']?.toString() ?? '',
+      parentId: (parent == null || parent.isEmpty) ? null : parent,
+      text: json['text']?.toString() ?? '',
+      authorName: json['authorName']?.toString() ?? '',
+      authorRole: (json['authorRole']?.toString() ?? '').toUpperCase(),
+      isEdited: json['isEdited'] == true,
+      createdAt:
+          DateTime.tryParse(json['createdAt']?.toString() ?? '')?.toLocal(),
+    );
   }
 }
 
