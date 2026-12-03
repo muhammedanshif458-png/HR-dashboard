@@ -26,15 +26,29 @@ const String departmentByKey = '/api/hr/departments/:deptKey'; // GET
 const String attendance = '/api/hr/attendance'; // GET
 const String attendanceByEmployee = '/api/hr/attendance/:employeeId'; // GET
 const String attendanceCheckedOutCount = '/api/hr/attendance/checked-out/count'; // GET
+const String hrAttendanceToday = '/api/hr/attendance/today'; // GET
+const String hrAttendanceShiftStatus = '/api/hr/attendance/shift-status'; // GET
+const String hrCheckIn = '/api/hr/attendance/check-in'; // POST
+const String hrCheckOut = '/api/hr/attendance/check-out'; // POST
+const String hrBreakStart = '/api/hr/attendance/break-start'; // POST
+const String hrBreakEnd = '/api/hr/attendance/break-end'; // POST
+const String staffAttendanceToday = '/api/staff/attendance/today'; // GET
+const String staffAttendanceShiftStatus = '/api/staff/attendance/shift-status'; // GET
 const String staffCheckIn = '/api/staff/attendance/check-in'; // POST
 const String staffCheckOut = '/api/staff/attendance/check-out'; // POST
+const String staffBreakStart = '/api/staff/attendance/break-start'; // POST
+const String staffBreakEnd = '/api/staff/attendance/break-end'; // POST
 
 // ───────────── LEAVES ─────────────
-const String leaves = '/api/hr/leaves'; // GET, DELETE
+const String leaves = '/api/hr/leaves'; // GET, POST, DELETE
+const String leavesBalance = '/api/hr/leaves/balance'; // GET
+const String leavesBalanceAlias = '/api/hr/leave-balance'; // GET
 const String leavesAll = '/api/hr/leaves/all'; // DELETE
 const String leaveById = '/api/hr/leaves/:id'; // GET
 const String leaveApprove = '/api/hr/leaves/:id/approve'; // PUT
 const String leaveReject = '/api/hr/leaves/:id/reject'; // PUT
+const String staffLeaves = '/api/staff/leaves'; // GET, POST
+const String staffLeavesBalance = '/api/staff/leaves/balance'; // GET
 
 // ───────────── DOCUMENTS ─────────────
 const String employeeDocuments = '/api/hr/employees/:id/documents'; // GET, POST

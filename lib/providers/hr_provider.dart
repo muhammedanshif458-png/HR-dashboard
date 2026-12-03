@@ -11,6 +11,7 @@ import '../models/attendance_request_item.dart';
 import '../core/department_helper.dart';
 import '../services/api_service.dart';
 import '../services/chat_socket_service.dart';
+import '../utils/date_time_utils.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 String _attendanceDateKey(DateTime date) =>
@@ -313,13 +314,22 @@ class HRProvider extends ChangeNotifier {
 
   int? get lateArrivalsSummaryCount => _lateArrivalsSummaryCount;
 
-  // Staff Self-Service Attendance State (GET /api/staff/attendance)
+  // Staff / HR Self-Service Shift & Leave Balance State
   List<Attendance> staffAttendanceHistory = [];
   bool isStaffAttendanceLoading = false;
   String? staffAttendanceError;
   bool hasLoadedStaffAttendance = false;
 
+  Map<String, dynamic>? apiShiftSummary;
+  Attendance? apiSelfAttendance;
+  bool hasLoadedShiftStatus = false;
+
+  Map<String, dynamic>? apiLeaveBalanceData;
+  bool isLeaveBalanceLoading = false;
+  bool hasLoadedLeaveBalance = false;
+
   Attendance? get todayStaffAttendance {
+    if (apiSelfAttendance != null) return apiSelfAttendance;
     if (staffAttendanceHistory.isEmpty) return null;
     final today = _kolkataToday();
     final todayStr =
@@ -328,6 +338,431 @@ class HRProvider extends ChangeNotifier {
             .where((a) => a.date == todayStr)
             .firstOrNull ??
         staffAttendanceHistory.firstOrNull;
+  }
+
+  /// Resolves the logged-in user's today attendance record from self-service
+  /// shift/attendance first, then today's HR attendance snapshot if present.
+  Attendance? get dashboardSelfAttendance {
+    final selfAtt = todayStaffAttendance;
+    if (selfAtt != null) return selfAtt;
+
+    final user = _currentUser;
+    if (user == null) return null;
+    final userId = user.id.trim().toLowerCase();
+    final empId = user.employeeId.trim().toLowerCase();
+    final userName = user.name.trim().toLowerCase();
+    final todayStr = _attendanceDateKey(_kolkataToday());
+
+    final candidates = apiTodayAttendanceRecords.isNotEmpty
+        ? apiTodayAttendanceRecords
+        : apiAttendanceRecords.where((a) => a.date == todayStr);
+
+    for (final record in candidates) {
+      final recStaffId = record.staffId.trim().toLowerCase();
+      final recEmpId = record.employeeId.trim().toLowerCase();
+      final recName = record.employeeName.trim().toLowerCase();
+      if ((userId.isNotEmpty && recStaffId == userId) ||
+          (empId.isNotEmpty && recEmpId == empId) ||
+          (userName.isNotEmpty && recName == userName)) {
+        return record;
+      }
+    }
+    return null;
+  }
+
+  String _formatShiftWindowString(String raw) {
+    final cleaned = raw.trim();
+    if (cleaned.isEmpty) return '09:00 AM – 06:00 PM';
+    final parts = cleaned.split(RegExp(r'\s*[-–—]\s*'));
+    if (parts.length == 2) {
+      final start = formatAttendanceTimeNullable(parts[0]);
+      final end = formatAttendanceTimeNullable(parts[1]);
+      if (start != null && end != null) {
+        return '$start – $end';
+      }
+    }
+    return cleaned.replaceAll(' - ', ' – ');
+  }
+
+  String get dashboardShiftWindow {
+    final rawWindow = apiShiftSummary?['shiftWindow']?.toString().trim() ?? '';
+    if (rawWindow.isNotEmpty) {
+      return _formatShiftWindowString(rawWindow);
+    }
+    final schedIn = formatAttendanceTimeNullable(
+        apiShiftSummary?['scheduledCheckIn']?.toString());
+    final schedOut = formatAttendanceTimeNullable(
+        apiShiftSummary?['scheduledCheckOut']?.toString());
+    if (schedIn != null && schedOut != null) {
+      return '$schedIn – $schedOut';
+    }
+    final att = dashboardSelfAttendance;
+    if (att != null && att.scheduleConfigured) {
+      final start = formatAttendanceTimeNullable(att.scheduledCheckIn);
+      final end = formatAttendanceTimeNullable(att.scheduledCheckOut);
+      if (start != null && end != null) {
+        return '$start – $end';
+      }
+    }
+    return '09:00 AM – 06:00 PM';
+  }
+
+  String get dashboardShiftStatusCode {
+    final rawCode = apiShiftSummary?['shiftStatus']?.toString().trim();
+    if (rawCode != null && rawCode.isNotEmpty) {
+      return rawCode.toUpperCase();
+    }
+    final att = dashboardSelfAttendance;
+    if (att == null) return 'NOT_CHECKED_IN';
+    if (att.isOnBreak) return 'ON_BREAK';
+    final co = att.checkOutTime?.trim() ?? '';
+    if (co.isNotEmpty && co != 'Active' && co != '—') {
+      return 'CHECKED_OUT';
+    }
+    final ci = att.checkInTime?.trim() ?? '';
+    if (ci.isNotEmpty && ci != '—') {
+      return 'CHECKED_IN';
+    }
+    return 'NOT_CHECKED_IN';
+  }
+
+  bool get isSelfOnBreak {
+    if (apiShiftSummary?['onBreak'] == true) return true;
+    if (dashboardShiftStatusCode == 'ON_BREAK') return true;
+    return dashboardSelfAttendance?.isOnBreak == true;
+  }
+
+  String? get activeSelfBreakId {
+    final ab = apiShiftSummary?['activeBreak'];
+    if (ab is Map) {
+      final id = (ab['breakId'] ?? ab['_id'] ?? ab['id'])?.toString().trim();
+      if (id != null && id.isNotEmpty) return id;
+    }
+    return dashboardSelfAttendance?.currentActiveBreak?.id;
+  }
+
+  String get dashboardShiftStatusLabel {
+    final summary = apiShiftSummary;
+    if (summary != null) {
+      final isLate = summary['isLate'] == true;
+      final code = dashboardShiftStatusCode;
+      if (isLate && code == 'CHECKED_IN') return 'LATE CHECK-IN';
+      final rawLabel = summary['shiftStatusLabel']?.toString().trim() ?? '';
+      if (rawLabel.isNotEmpty) {
+        return rawLabel.toUpperCase();
+      }
+      switch (code) {
+        case 'ON_BREAK':
+          return 'ON BREAK';
+        case 'CHECKED_OUT':
+          return 'CHECKED OUT';
+        case 'CHECKED_IN':
+          return 'ON SCHEDULE';
+        case 'NOT_CHECKED_IN':
+          return 'NOT CHECKED IN';
+      }
+    }
+
+    final att = dashboardSelfAttendance;
+    if (att == null) return 'ON SCHEDULE';
+    if (att.isOnBreak) return 'ON BREAK';
+    final co = att.checkOutTime?.trim() ?? '';
+    if (co.isNotEmpty && co != 'Active' && co != '—') {
+      return 'CHECKED OUT';
+    }
+    if (att.isLate) return 'LATE CHECK-IN';
+    return 'ON SCHEDULE';
+  }
+
+  String get dashboardCheckInDisplay {
+    final rawSummary = apiShiftSummary?['checkInTime']?.toString();
+    final fromSummary = formatAttendanceTimeNullable(rawSummary);
+    if (fromSummary != null) return fromSummary;
+
+    final rawAtt = dashboardSelfAttendance?.checkInTime;
+    final fromAtt = formatAttendanceTimeNullable(rawAtt);
+    return fromAtt ?? '--:--';
+  }
+
+  String get dashboardWorkModeDisplay {
+    final summaryMode = apiShiftSummary?['workMode']?.toString().trim() ?? '';
+    final attMode = dashboardSelfAttendance?.workMode.trim() ?? '';
+    final rawMode = (summaryMode.isNotEmpty && summaryMode != '—')
+        ? summaryMode
+        : ((attMode.isNotEmpty && attMode != '—')
+            ? attMode
+            : (_currentUser?.workMode.trim() ?? 'Office'));
+    final lower = rawMode.toLowerCase();
+    if (lower == 'wfh' ||
+        lower == 'work_from_home' ||
+        lower == 'work from home' ||
+        lower == 'remote') {
+      return 'WFH';
+    }
+    return 'In-Office';
+  }
+
+  String _formatDurationText(String raw) {
+    final worked = raw.trim();
+    if (worked.isEmpty || worked == '—') return '00h 00m';
+    final padded = RegExp(r'^(\d+)h(?:\s*(\d+)m)?$').firstMatch(worked);
+    if (padded != null) {
+      final h = int.parse(padded.group(1)!).toString().padLeft(2, '0');
+      final m = int.parse(padded.group(2) ?? '0').toString().padLeft(2, '0');
+      return '${h}h ${m}m';
+    }
+    return worked;
+  }
+
+  String get dashboardDurationDisplay {
+    final rawDur = apiShiftSummary?['duration']?.toString().trim() ?? '';
+    if (rawDur.isNotEmpty && rawDur != '—') {
+      return _formatDurationText(rawDur);
+    }
+    final durMins = apiShiftSummary?['durationMinutes'];
+    if (durMins is num && durMins >= 0) {
+      final mins = durMins.toInt();
+      final h = (mins ~/ 60).toString().padLeft(2, '0');
+      final m = (mins % 60).toString().padLeft(2, '0');
+      return '${h}h ${m}m';
+    }
+
+    final att = dashboardSelfAttendance;
+    if (att == null) return '00h 00m';
+
+    final worked = att.workedDuration.trim();
+    if (worked.isNotEmpty && worked != '—' && worked != '0h') {
+      return _formatDurationText(worked);
+    }
+
+    final checkInIso = att.checkInAt;
+    if (checkInIso != null && checkInIso.trim().isNotEmpty) {
+      final parsed = DateTime.tryParse(checkInIso.trim());
+      if (parsed != null) {
+        final diff = DateTime.now().toUtc().difference(parsed.toUtc());
+        if (!diff.isNegative) {
+          final netMinutes =
+              (diff.inMinutes - att.totalBreakMinutes).clamp(0, 24 * 60);
+          final h = (netMinutes ~/ 60).toString().padLeft(2, '0');
+          final m = (netMinutes % 60).toString().padLeft(2, '0');
+          return '${h}h ${m}m';
+        }
+      }
+    }
+    return '00h 00m';
+  }
+
+  int get dashboardLeaveQuotaYear {
+    final balanceYear = apiLeaveBalanceData?['year'];
+    if (balanceYear is num && balanceYear > 2000) return balanceYear.toInt();
+    final metrics = apiDashboardMetrics;
+    final rawYear = metrics?['leaveQuotaYear'] ?? metrics?['quotaYear'];
+    if (rawYear is num && rawYear > 2000) return rawYear.toInt();
+    return _kolkataToday().year;
+  }
+
+  ({num available, num used}) get dashboardSickLeaveBalance =>
+      _resolveLeaveCategoryBalance(isSick: true);
+
+  ({num available, num used}) get dashboardCasualLeaveBalance =>
+      _resolveLeaveCategoryBalance(isSick: false);
+
+  ({num available, num used})? _extractBalanceFromPayload(
+    Map<String, dynamic> source, {
+    required bool isSick,
+  }) {
+    final balancesRaw = source['balances'];
+    if (balancesRaw is Map) {
+      final balances = Map<String, dynamic>.from(balancesRaw);
+      final keys = isSick
+          ? const ['SICK', 'sick', 'sickLeave', 'SICK LEAVE']
+          : const [
+              'CASUAL',
+              'casual',
+              'paidCasualLeave',
+              'casualLeave',
+              'paid',
+              'PAID',
+            ];
+      for (final key in keys) {
+        final entry = balances[key];
+        if (entry is Map) {
+          final parsed = _parseBalanceEntry(Map<String, dynamic>.from(entry),
+              defaultQuota: isSick ? 6 : 10);
+          if (parsed != null) return parsed;
+        }
+      }
+    }
+
+    final leaveTypesRaw = source['leaveTypes'];
+    if (leaveTypesRaw is List) {
+      for (final item in leaveTypesRaw) {
+        if (item is Map) {
+          final entry = Map<String, dynamic>.from(item);
+          final keyStr = (entry['key'] ?? entry['leaveType'] ?? '')
+              .toString()
+              .trim()
+              .toUpperCase();
+          final matches = isSick
+              ? (keyStr == 'SICK' || keyStr == 'SICK_LEAVE')
+              : (keyStr == 'CASUAL' ||
+                  keyStr == 'CASUAL_LEAVE' ||
+                  keyStr == 'PAID_CASUAL');
+          if (matches) {
+            final parsed =
+                _parseBalanceEntry(entry, defaultQuota: isSick ? 6 : 10);
+            if (parsed != null) return parsed;
+          }
+        }
+      }
+    }
+
+    return null;
+  }
+
+  ({num available, num used})? _parseBalanceEntry(
+    Map<String, dynamic> entry, {
+    required int defaultQuota,
+  }) {
+    final avail = (entry['available'] ??
+        entry['availableBalance'] ??
+        entry['remaining']) as num?;
+    final used = (entry['used'] ?? entry['usedDays']) as num?;
+    if (avail == null && used == null) return null;
+    final total =
+        (entry['annualQuota'] ?? entry['quota'] ?? entry['total']) as num?;
+    final resolvedUsed = used ?? 0;
+    final resolvedAvail =
+        avail ?? ((total ?? defaultQuota) - resolvedUsed).clamp(0, 365);
+    return (available: resolvedAvail, used: resolvedUsed);
+  }
+
+  ({num available, num used}) _resolveLeaveCategoryBalance(
+      {required bool isSick}) {
+    if (apiLeaveBalanceData != null) {
+      final fromBalanceApi =
+          _extractBalanceFromPayload(apiLeaveBalanceData!, isSick: isSick);
+      if (fromBalanceApi != null) return fromBalanceApi;
+    }
+
+    final metrics = apiDashboardMetrics;
+    final balanceMapRaw = metrics?['leaveBalances'] ??
+        metrics?['leaveBalance'] ??
+        metrics?['leaveQuota'];
+
+    if (balanceMapRaw is Map) {
+      final balanceMap = Map<String, dynamic>.from(balanceMapRaw);
+      final wrapped =
+          _extractBalanceFromPayload(balanceMap, isSick: isSick);
+      if (wrapped != null) return wrapped;
+
+      final keys = isSick
+          ? const ['sickLeave', 'sick', 'SICK']
+          : const ['paidCasualLeave', 'casualLeave', 'casual', 'paid', 'CASUAL'];
+      for (final key in keys) {
+        final entry = balanceMap[key];
+        if (entry is Map) {
+          final parsed = _parseBalanceEntry(Map<String, dynamic>.from(entry),
+              defaultQuota: isSick ? 6 : 10);
+          if (parsed != null) return parsed;
+        }
+      }
+    }
+
+    const int defaultSickQuota = 6;
+    const int defaultCasualQuota = 10;
+    final baseQuota = isSick ? defaultSickQuota : defaultCasualQuota;
+
+    final user = _currentUser;
+    int usedDays = 0;
+    if (user != null && apiLeaveRecords.isNotEmpty) {
+      final activeYear = dashboardLeaveQuotaYear.toString();
+      for (final leave in apiLeaveRecords) {
+        if (!_leaveMatchesStaff(leave, user)) continue;
+        if (leave.status.trim().toLowerCase() != 'approved') continue;
+        if (!leave.fromDate.startsWith(activeYear) &&
+            !leave.toDate.startsWith(activeYear)) {
+          continue;
+        }
+        final typeLower = leave.leaveType.trim().toLowerCase();
+        final isSickType =
+            typeLower.contains('sick') || typeLower.contains('medical');
+        if (isSick != isSickType) continue;
+
+        final days = _countLeaveDaysInclusive(leave.fromDate, leave.toDate);
+        usedDays += days;
+      }
+    }
+
+    final availableDays =
+        (baseQuota - usedDays) > 0 ? (baseQuota - usedDays) : 0;
+    return (available: availableDays, used: usedDays);
+  }
+
+  int _countLeaveDaysInclusive(String fromDate, String toDate) {
+    final start = DateTime.tryParse(fromDate.split('T').first);
+    final end = DateTime.tryParse(toDate.split('T').first);
+    if (start == null) return 1;
+    if (end == null || end.isBefore(start)) return 1;
+    return end.difference(start).inDays + 1;
+  }
+
+  void _applyShiftResponse(dynamic rawPayload) {
+    if (rawPayload is! Map) return;
+    final top = Map<String, dynamic>.from(rawPayload);
+    final data = top['data'] is Map
+        ? Map<String, dynamic>.from(top['data'] as Map)
+        : top;
+
+    final rawSummary = data['shiftSummary'] ?? data['myShift'];
+    Map<String, dynamic>? summary;
+    if (rawSummary is Map) {
+      summary = Map<String, dynamic>.from(rawSummary);
+    } else if (data.containsKey('shiftStatus') ||
+        data.containsKey('shiftStatusLabel') ||
+        data.containsKey('shiftWindow') ||
+        data.containsKey('checkInTime') ||
+        data.containsKey('duration')) {
+      summary = data;
+    }
+
+    if (summary != null) {
+      apiShiftSummary = summary;
+      hasLoadedShiftStatus = true;
+    }
+
+    if (data.containsKey('attendance')) {
+      final attRaw = data['attendance'];
+      if (attRaw is Map) {
+        apiSelfAttendance =
+            Attendance.fromJson(Map<String, dynamic>.from(attRaw));
+      } else if (attRaw == null && data['checkedIn'] == false) {
+        apiSelfAttendance = null;
+      }
+    }
+  }
+
+  void _applyLeaveBalanceResponse(dynamic rawPayload) {
+    if (rawPayload is! Map) return;
+    final top = Map<String, dynamic>.from(rawPayload);
+    final data = top['data'] is Map
+        ? Map<String, dynamic>.from(top['data'] as Map)
+        : top;
+
+    final nestedLeaveBalances = data['leaveBalances'];
+    if (nestedLeaveBalances is Map) {
+      final nested = Map<String, dynamic>.from(nestedLeaveBalances);
+      if (nested.containsKey('balances') || nested.containsKey('leaveTypes')) {
+        apiLeaveBalanceData = nested;
+        hasLoadedLeaveBalance = true;
+        return;
+      }
+    }
+
+    if (data.containsKey('balances') || data.containsKey('leaveTypes')) {
+      apiLeaveBalanceData = data;
+      hasLoadedLeaveBalance = true;
+    }
   }
 
   int? get attendanceOnLeaveSummaryCount => _dashboardCount('onLeaveToday');
@@ -644,6 +1079,7 @@ class HRProvider extends ChangeNotifier {
           .timeout(const Duration(seconds: 4));
       if (metricsRes['data'] is Map<String, dynamic>) {
         apiDashboardMetrics = metricsRes['data'] as Map<String, dynamic>;
+        _applyShiftResponse(apiDashboardMetrics);
         hasLoadedApiDashboard = true;
         syncSuccess = true;
       }
@@ -731,6 +1167,12 @@ class HRProvider extends ChangeNotifier {
     // 7. Live notifications across all categories (leaves, attendance requests,
     // completed tasks, unresolved payroll conflicts, birthdays, and chat threads)
     await loadNotifications(forceRefresh: true);
+
+    // 8. Refresh personal shift summary & leave balances (non-fatal)
+    await Future.wait([
+      loadShiftStatus(silent: true),
+      loadLeaveBalance(silent: true),
+    ]);
 
     isApiStaffLoading = false;
     isDashboardLoading = false;
@@ -2241,6 +2683,12 @@ class HRProvider extends ChangeNotifier {
     apiCheckedOutCount = 0;
     hasLoadedTodayAttendance = false;
     apiTodayAttendanceRecords = [];
+    apiShiftSummary = null;
+    apiSelfAttendance = null;
+    hasLoadedShiftStatus = false;
+    apiLeaveBalanceData = null;
+    isLeaveBalanceLoading = false;
+    hasLoadedLeaveBalance = false;
     _approvedLeavesCache = [];
     _allEmployeesSnapshot = [];
     _notificationLeaves = [];
@@ -3731,7 +4179,44 @@ class HRProvider extends ChangeNotifier {
     }
   }
 
-  // --- Staff Self-Service Attendance Actions ---
+  // --- Staff & HR Self-Service Shift / Attendance / Leave Actions ---
+
+  /// Loads today's shift status & attendance summary for the current user.
+  Future<void> loadShiftStatus({bool silent = false}) async {
+    try {
+      final res = await ApiService.getShiftStatus(isStaff: isStaffUser)
+          .timeout(const Duration(seconds: 4));
+      _applyShiftResponse(res);
+      if (!silent) notifyListeners();
+    } catch (e) {
+      if (!silent) {
+        staffAttendanceError = e.toString().replaceFirst('Exception: ', '');
+        notifyListeners();
+      }
+    }
+  }
+
+  /// Loads leave quota & balance summary (`GET /api/hr/leaves/balance`).
+  Future<void> loadLeaveBalance({int? year, bool silent = false}) async {
+    if (!silent) {
+      isLeaveBalanceLoading = true;
+      notifyListeners();
+    }
+    try {
+      final res = await ApiService.getLeaveBalance(
+        year: year,
+        isStaff: isStaffUser,
+      ).timeout(const Duration(seconds: 4));
+      _applyLeaveBalanceResponse(res);
+    } catch (_) {
+      // Non-fatal: dashboard continues with approved leave fallback if balance endpoint unavailable
+    } finally {
+      if (!silent) {
+        isLeaveBalanceLoading = false;
+        notifyListeners();
+      }
+    }
+  }
 
   /// Fetches the authenticated staff member's attendance history from `GET /api/staff/attendance`.
   Future<void> loadStaffAttendance() async {
@@ -3751,14 +4236,24 @@ class HRProvider extends ChangeNotifier {
     }
   }
 
-  /// Dispatches staff check-in to `POST /api/staff/attendance/check-in` and refreshes attendance history.
-  Future<bool> checkInStaff({String? workMode}) async {
+  /// Dispatches check-in (`POST /api/hr/attendance/check-in` for HR/Admin, `/api/staff/attendance/check-in` for Staff).
+  Future<bool> checkInStaff({String? workMode, String? remarks}) async {
     isStaffAttendanceLoading = true;
     staffAttendanceError = null;
     notifyListeners();
     try {
-      await ApiService.staffCheckIn(workMode: workMode);
-      await loadStaffAttendance();
+      final res = isStaffUser
+          ? await ApiService.staffCheckIn(workMode: workMode, remarks: remarks)
+          : await ApiService.hrCheckIn(workMode: workMode, remarks: remarks);
+      _applyShiftResponse(res);
+      if (isStaffUser) {
+        await loadStaffAttendance();
+      } else {
+        await Future.wait([
+          loadShiftStatus(silent: true),
+          loadAttendance(),
+        ]);
+      }
       return true;
     } catch (e) {
       staffAttendanceError = e.toString().replaceFirst('Exception: ', '');
@@ -3770,14 +4265,24 @@ class HRProvider extends ChangeNotifier {
     }
   }
 
-  /// Dispatches staff check-out to `POST /api/staff/attendance/check-out` and refreshes attendance history.
-  Future<bool> checkOutStaff() async {
+  /// Dispatches check-out (`POST /api/hr/attendance/check-out` for HR/Admin, `/api/staff/attendance/check-out` for Staff).
+  Future<bool> checkOutStaff({String? workMode, String? remarks}) async {
     isStaffAttendanceLoading = true;
     staffAttendanceError = null;
     notifyListeners();
     try {
-      await ApiService.staffCheckOut();
-      await loadStaffAttendance();
+      final res = isStaffUser
+          ? await ApiService.staffCheckOut(workMode: workMode, remarks: remarks)
+          : await ApiService.hrCheckOut(workMode: workMode, remarks: remarks);
+      _applyShiftResponse(res);
+      if (isStaffUser) {
+        await loadStaffAttendance();
+      } else {
+        await Future.wait([
+          loadShiftStatus(silent: true),
+          loadAttendance(),
+        ]);
+      }
       return true;
     } catch (e) {
       staffAttendanceError = e.toString().replaceFirst('Exception: ', '');
@@ -3789,15 +4294,24 @@ class HRProvider extends ChangeNotifier {
     }
   }
 
-  /// Dispatches staff break start to `POST /api/staff/attendance/break-start` and refreshes attendance records.
+  /// Dispatches break start (`POST /api/hr/attendance/break-start` for HR/Admin, `/api/staff/attendance/break-start` for Staff).
   Future<bool> startStaffBreak(
       {required String breakType, String? remarks}) async {
     isStaffAttendanceLoading = true;
     staffAttendanceError = null;
     notifyListeners();
     try {
-      await ApiService.staffStartBreak(breakType: breakType, remarks: remarks);
-      await loadStaffAttendance();
+      final res = isStaffUser
+          ? await ApiService.staffStartBreak(
+              breakType: breakType, remarks: remarks)
+          : await ApiService.hrStartBreak(
+              breakType: breakType, remarks: remarks);
+      _applyShiftResponse(res);
+      if (isStaffUser) {
+        await loadStaffAttendance();
+      } else {
+        await loadShiftStatus(silent: true);
+      }
       await loadAttendance();
       return true;
     } catch (e) {
@@ -3810,15 +4324,23 @@ class HRProvider extends ChangeNotifier {
     }
   }
 
-  /// Dispatches staff break end to `POST /api/staff/attendance/break-end` and refreshes attendance records.
+  /// Dispatches break end (`POST /api/hr/attendance/break-end` for HR/Admin, `/api/staff/attendance/break-end` for Staff).
   Future<bool> endStaffBreak({String? activeBreakId, String? remarks}) async {
     isStaffAttendanceLoading = true;
     staffAttendanceError = null;
     notifyListeners();
     try {
-      await ApiService.staffEndBreak(
-          activeBreakId: activeBreakId, remarks: remarks);
-      await loadStaffAttendance();
+      final res = isStaffUser
+          ? await ApiService.staffEndBreak(
+              activeBreakId: activeBreakId, remarks: remarks)
+          : await ApiService.hrEndBreak(
+              activeBreakId: activeBreakId, remarks: remarks);
+      _applyShiftResponse(res);
+      if (isStaffUser) {
+        await loadStaffAttendance();
+      } else {
+        await loadShiftStatus(silent: true);
+      }
       await loadAttendance();
       return true;
     } catch (e) {
@@ -3828,6 +4350,54 @@ class HRProvider extends ChangeNotifier {
     } finally {
       isStaffAttendanceLoading = false;
       notifyListeners();
+    }
+  }
+
+  /// Submits a leave request (`POST /api/hr/leaves` for HR/Admin, `/api/staff/leaves` for Staff),
+  /// applies updated balances immediately, and refreshes leaves + notifications.
+  Future<bool> applyLeaveRequest({
+    required String leaveType,
+    required String fromDate,
+    required String toDate,
+    String durationType = 'FULL_DAY',
+    String? halfDaySession,
+    required String reason,
+    String? medicalDocumentPath,
+  }) async {
+    leavesError = null;
+    notifyListeners();
+    try {
+      final res = isStaffUser
+          ? await ApiService.applyStaffLeaveWithResponse(
+              leaveType: leaveType,
+              fromDate: fromDate,
+              toDate: toDate,
+              durationType: durationType,
+              halfDaySession: halfDaySession,
+              reason: reason,
+              medicalDocumentPath: medicalDocumentPath,
+            )
+          : await ApiService.applyHrLeave(
+              leaveType: leaveType,
+              startDate: fromDate,
+              endDate: toDate,
+              durationType: durationType,
+              halfDaySession: halfDaySession,
+              reason: reason,
+              medicalDocumentPath: medicalDocumentPath,
+            );
+      _applyLeaveBalanceResponse(res);
+      await Future.wait([
+        loadLeaves(page: 1),
+        loadLeaveBalance(silent: true),
+        loadNotifications(forceRefresh: true),
+      ]);
+      notifyListeners();
+      return true;
+    } catch (e) {
+      leavesError = e.toString().replaceFirst('Exception: ', '');
+      notifyListeners();
+      return false;
     }
   }
 

@@ -1517,78 +1517,377 @@ class _DepartmentChatViewState extends State<DepartmentChatView> {
             }
           }
 
+          final screenSize = MediaQuery.of(dialogContext).size;
+          final dialogWidth = (screenSize.width - 48).clamp(280.0, 560.0);
+          final dialogHeight = (screenSize.height * 0.60).clamp(260.0, 520.0);
+          final deptTitle = widget.departmentKey.toLowerCase() == 'tech'
+              ? 'Tech & Engineering'
+              : 'Telecalling & Client Relations';
+
           return AlertDialog(
-            title: Text(
-              'Search ${widget.departmentKey.toLowerCase() == 'tech' ? 'Tech & Engineering' : 'Telecalling & Client Relations'} messages',
-              style: const TextStyle(
-                fontFamily: 'Plus Jakarta Sans',
-                fontWeight: FontWeight.w700,
-              ),
+            backgroundColor: Colors.white,
+            surfaceTintColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(16),
+              side: const BorderSide(color: Color(0xFFE2E8F0)),
+            ),
+            insetPadding:
+                const EdgeInsets.symmetric(horizontal: 16, vertical: 24),
+            titlePadding: const EdgeInsets.fromLTRB(24, 22, 24, 0),
+            contentPadding: const EdgeInsets.fromLTRB(24, 16, 24, 12),
+            actionsPadding: const EdgeInsets.fromLTRB(24, 8, 24, 20),
+            title: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: deptColor.withValues(alpha: 0.12),
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(
+                    Icons.search_rounded,
+                    color: deptColor,
+                    size: 20,
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Search $deptTitle messages',
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 16.5,
+                          fontWeight: FontWeight.w800,
+                          color: Color(0xFF0F172A),
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        searchedQuery.isEmpty
+                            ? 'Search conversation messages by keyword'
+                            : '${results.length} matching message${results.length == 1 ? '' : 's'}',
+                        style: const TextStyle(
+                          fontFamily: 'Plus Jakarta Sans',
+                          fontSize: 12,
+                          fontWeight: FontWeight.w500,
+                          color: Color(0xFF64748B),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
             content: SizedBox(
-              width: 560,
-              height: MediaQuery.of(dialogContext).size.height * 0.62,
+              width: dialogWidth,
+              height: dialogHeight,
               child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
                 children: [
                   TextField(
                     key: const ValueKey('department_chat_search_field'),
                     controller: controller,
                     autofocus: true,
                     textInputAction: TextInputAction.search,
+                    onChanged: (_) => setDialogState(() {}),
                     onSubmitted: (_) => search(),
+                    style: const TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFF0F172A),
+                    ),
                     decoration: InputDecoration(
                       hintText: 'Search this department',
-                      prefixIcon: const Icon(Icons.search),
-                      suffixIcon: IconButton(
-                        tooltip: 'Search',
-                        onPressed: () => search(),
-                        icon: const Icon(Icons.arrow_forward),
+                      hintStyle: const TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 12.5,
+                        color: Color(0xFF94A3B8),
                       ),
-                      border: const OutlineInputBorder(),
+                      prefixIcon: const Icon(
+                        Icons.search_rounded,
+                        size: 18,
+                        color: Color(0xFF94A3B8),
+                      ),
+                      suffixIcon: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (controller.text.isNotEmpty)
+                            IconButton(
+                              tooltip: 'Clear search',
+                              onPressed: () {
+                                controller.clear();
+                                setDialogState(() {
+                                  searchedQuery = '';
+                                  results.clear();
+                                  error = null;
+                                  hasMore = false;
+                                  page = 1;
+                                });
+                              },
+                              icon: const Icon(
+                                Icons.close_rounded,
+                                size: 17,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                          Padding(
+                            padding: const EdgeInsets.only(right: 6),
+                            child: IconButton(
+                              tooltip: 'Search',
+                              onPressed: loading ? null : () => search(),
+                              style: IconButton.styleFrom(
+                                backgroundColor: const Color(0xFF2457D6),
+                                foregroundColor: Colors.white,
+                                fixedSize: const Size(32, 32),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              icon: const Icon(
+                                Icons.arrow_forward_rounded,
+                                size: 16,
+                              ),
+                            ),
+                          ),
+                        ],
+                      ),
+                      filled: true,
+                      fillColor: const Color(0xFFF8FAFC),
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 14,
+                        vertical: 12,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: _border),
+                      ),
+                      enabledBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: const BorderSide(color: _border),
+                      ),
+                      focusedBorder: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(10),
+                        borderSide: BorderSide(color: deptColor, width: 1.5),
+                      ),
                     ),
                   ),
-                  const SizedBox(height: 12),
+                  const SizedBox(height: 14),
+                  const Divider(height: 1, thickness: 1, color: _border),
+                  const SizedBox(height: 14),
                   Expanded(
                     child: loading
                         ? const Center(
-                            child: CircularProgressIndicator(
-                              color: Color(0xFF0F172A),
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                SizedBox(
+                                  width: 28,
+                                  height: 28,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2.5,
+                                    color: Color(0xFF0F172A),
+                                  ),
+                                ),
+                                SizedBox(height: 12),
+                                Text(
+                                  'Searching messages...',
+                                  style: TextStyle(
+                                    fontFamily: 'Plus Jakarta Sans',
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w600,
+                                    color: Color(0xFF64748B),
+                                  ),
+                                ),
+                              ],
                             ),
                           )
                         : error != null
                             ? Center(
-                                child:
-                                    Text(error!, textAlign: TextAlign.center))
+                                child: Container(
+                                  width: double.infinity,
+                                  padding: const EdgeInsets.all(14),
+                                  decoration: BoxDecoration(
+                                    color: const Color(0xFFFEF2F2),
+                                    borderRadius: BorderRadius.circular(12),
+                                    border: Border.all(
+                                        color: const Color(0xFFFECACA)),
+                                  ),
+                                  child: Row(
+                                    children: [
+                                      const Icon(
+                                        Icons.error_outline_rounded,
+                                        color: Color(0xFFDC2626),
+                                        size: 20,
+                                      ),
+                                      const SizedBox(width: 10),
+                                      Expanded(
+                                        child: Text(
+                                          error!,
+                                          style: const TextStyle(
+                                            fontFamily: 'Plus Jakarta Sans',
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFF991B1B),
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              )
                             : searchedQuery.isEmpty
-                                ? const Center(
-                                    child: Text(
-                                        'Enter a term to search this department.'))
+                                ? Center(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Container(
+                                          width: 48,
+                                          height: 48,
+                                          decoration: BoxDecoration(
+                                            color: const Color(0xFFF8FAFC),
+                                            borderRadius:
+                                                BorderRadius.circular(12),
+                                            border: Border.all(color: _border),
+                                          ),
+                                          child: const Icon(
+                                            Icons.manage_search_rounded,
+                                            size: 24,
+                                            color: Color(0xFF64748B),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 12),
+                                        const Text(
+                                          'Enter a term to search this department.',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            fontFamily: 'Plus Jakarta Sans',
+                                            fontSize: 13.5,
+                                            fontWeight: FontWeight.w600,
+                                            color: Color(0xFF334155),
+                                          ),
+                                        ),
+                                        const SizedBox(height: 4),
+                                        const Text(
+                                          'Press Enter or click the search arrow to view matching messages.',
+                                          textAlign: TextAlign.center,
+                                          style: TextStyle(
+                                            fontFamily: 'Plus Jakarta Sans',
+                                            fontSize: 12,
+                                            color: Color(0xFF94A3B8),
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  )
                                 : results.isEmpty
-                                    ? const Center(
-                                        child: Text('No messages found.'))
+                                    ? Center(
+                                        child: Column(
+                                          mainAxisSize: MainAxisSize.min,
+                                          children: [
+                                            Container(
+                                              width: 48,
+                                              height: 48,
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFEEF2FF),
+                                                borderRadius:
+                                                    BorderRadius.circular(12),
+                                              ),
+                                              child: const Icon(
+                                                Icons.search_off_rounded,
+                                                size: 24,
+                                                color: Color(0xFF4F46E5),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 12),
+                                            const Text(
+                                              'No messages found.',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                fontFamily: 'Plus Jakarta Sans',
+                                                fontSize: 14,
+                                                fontWeight: FontWeight.w700,
+                                                color: Color(0xFF0F172A),
+                                              ),
+                                            ),
+                                            const SizedBox(height: 4),
+                                            const Text(
+                                              'Try a different keyword or phrase.',
+                                              textAlign: TextAlign.center,
+                                              style: TextStyle(
+                                                fontFamily: 'Plus Jakarta Sans',
+                                                fontSize: 12,
+                                                color: Color(0xFF64748B),
+                                              ),
+                                            ),
+                                          ],
+                                        ),
+                                      )
                                     : ListView.separated(
                                         itemCount:
                                             results.length + (hasMore ? 1 : 0),
                                         separatorBuilder: (_, __) =>
-                                            const Divider(height: 1),
+                                            const SizedBox(height: 8),
                                         itemBuilder: (_, index) {
                                           if (index == results.length) {
-                                            return Center(
-                                              child: TextButton.icon(
-                                                onPressed: loadingMore
-                                                    ? null
-                                                    : () => search(more: true),
-                                                icon: loadingMore
-                                                    ? const SizedBox(
-                                                        width: 16,
-                                                        height: 16,
-                                                        child:
-                                                            CircularProgressIndicator(
-                                                                strokeWidth: 2))
-                                                    : const Icon(Icons.history),
-                                                label: Text(loadingMore
-                                                    ? 'Loading…'
-                                                    : 'Load more results'),
+                                            return Padding(
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                      vertical: 6),
+                                              child: Center(
+                                                child: OutlinedButton.icon(
+                                                  onPressed: loadingMore
+                                                      ? null
+                                                      : () =>
+                                                          search(more: true),
+                                                  style:
+                                                      OutlinedButton.styleFrom(
+                                                    foregroundColor:
+                                                        const Color(0xFF0F172A),
+                                                    side: const BorderSide(
+                                                        color: _border),
+                                                    padding: const EdgeInsets
+                                                        .symmetric(
+                                                      horizontal: 14,
+                                                      vertical: 9,
+                                                    ),
+                                                    shape:
+                                                        RoundedRectangleBorder(
+                                                      borderRadius:
+                                                          BorderRadius.circular(
+                                                              8),
+                                                    ),
+                                                    textStyle: const TextStyle(
+                                                      fontFamily:
+                                                          'Plus Jakarta Sans',
+                                                      fontSize: 12.5,
+                                                      fontWeight:
+                                                          FontWeight.w600,
+                                                    ),
+                                                  ),
+                                                  icon: loadingMore
+                                                      ? const SizedBox(
+                                                          width: 14,
+                                                          height: 14,
+                                                          child:
+                                                              CircularProgressIndicator(
+                                                            strokeWidth: 2,
+                                                            color: Color(
+                                                                0xFF0F172A),
+                                                          ),
+                                                        )
+                                                      : const Icon(
+                                                          Icons.history_rounded,
+                                                          size: 16,
+                                                        ),
+                                                  label: Text(loadingMore
+                                                      ? 'Loading…'
+                                                      : 'Load more results'),
+                                                ),
                                               ),
                                             );
                                           }
@@ -1597,77 +1896,151 @@ class _DepartmentChatViewState extends State<DepartmentChatView> {
                                               .toLowerCase()
                                               .indexOf(
                                                   searchedQuery.toLowerCase());
-                                          return ListTile(
+                                          return Container(
                                             key: ValueKey(
                                                 'department_search_result_${message.id}'),
-                                            leading: CircleAvatar(
-                                                backgroundColor: const Color(0xFF0F172A)
-                                                    .withValues(alpha: 0.08),
-                                                child: const Icon(
-                                                    Icons.chat_bubble_outline,
-                                                    color: Color(0xFF0F172A),
-                                                    size: 18)),
-                                            title: Text(message.senderName,
-                                                style: const TextStyle(
-                                                    fontFamily:
-                                                        'Plus Jakarta Sans',
-                                                    fontWeight:
-                                                        FontWeight.w600)),
-                                            subtitle: Padding(
-                                              padding:
-                                                  const EdgeInsets.only(top: 4),
-                                              child: highlightStart < 0
-                                                  ? Text(message.text,
-                                                      maxLines: 3,
-                                                      overflow:
-                                                          TextOverflow.ellipsis)
-                                                  : RichText(
-                                                      maxLines: 3,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      text: TextSpan(
-                                                        style:
-                                                            DefaultTextStyle.of(
-                                                                    dialogContext)
-                                                                .style,
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 14,
+                                              vertical: 12,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: const Color(0xFFF8FAFC),
+                                              borderRadius:
+                                                  BorderRadius.circular(12),
+                                              border:
+                                                  Border.all(color: _border),
+                                            ),
+                                            child: Row(
+                                              crossAxisAlignment:
+                                                  CrossAxisAlignment.start,
+                                              children: [
+                                                _avatar(
+                                                  message.senderName,
+                                                  radius: 16,
+                                                ),
+                                                const SizedBox(width: 12),
+                                                Expanded(
+                                                  child: Column(
+                                                    crossAxisAlignment:
+                                                        CrossAxisAlignment
+                                                            .start,
+                                                    children: [
+                                                      Row(
                                                         children: [
-                                                          TextSpan(
-                                                              text: message.text
-                                                                  .substring(0,
-                                                                      highlightStart)),
-                                                          TextSpan(
-                                                              text: message.text
-                                                                  .substring(
-                                                                      highlightStart,
-                                                                      highlightStart +
-                                                                          searchedQuery
-                                                                              .length),
-                                                              style: TextStyle(
-                                                                  backgroundColor:
-                                                                      deptColor
-                                                                          .withValues(
-                                                                              alpha:
-                                                                                  0.2),
-                                                                  fontWeight:
-                                                                      FontWeight
-                                                                          .bold)),
-                                                          TextSpan(
-                                                              text: message.text
-                                                                  .substring(
-                                                                      highlightStart +
-                                                                          searchedQuery
-                                                                              .length)),
+                                                          Expanded(
+                                                            child: Text(
+                                                              message
+                                                                  .senderName,
+                                                              maxLines: 1,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style:
+                                                                  const TextStyle(
+                                                                fontFamily:
+                                                                    'Plus Jakarta Sans',
+                                                                fontSize: 13,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w700,
+                                                                color: Color(
+                                                                    0xFF0F172A),
+                                                              ),
+                                                            ),
+                                                          ),
+                                                          const SizedBox(
+                                                              width: 8),
+                                                          Text(
+                                                            _formatTime(message
+                                                                .timestamp),
+                                                            style:
+                                                                const TextStyle(
+                                                              fontFamily:
+                                                                  'Plus Jakarta Sans',
+                                                              fontSize: 11.5,
+                                                              fontWeight:
+                                                                  FontWeight
+                                                                      .w500,
+                                                              color: Color(
+                                                                  0xFF64748B),
+                                                            ),
+                                                          ),
                                                         ],
                                                       ),
-                                                    ),
+                                                      const SizedBox(height: 4),
+                                                      highlightStart < 0
+                                                          ? Text(
+                                                              message.text,
+                                                              maxLines: 3,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              style:
+                                                                  const TextStyle(
+                                                                fontFamily:
+                                                                    'Plus Jakarta Sans',
+                                                                fontSize: 13,
+                                                                fontWeight:
+                                                                    FontWeight
+                                                                        .w400,
+                                                                color: Color(
+                                                                    0xFF334155),
+                                                                height: 1.45,
+                                                              ),
+                                                            )
+                                                          : RichText(
+                                                              maxLines: 3,
+                                                              overflow:
+                                                                  TextOverflow
+                                                                      .ellipsis,
+                                                              text: TextSpan(
+                                                                style:
+                                                                    const TextStyle(
+                                                                  fontFamily:
+                                                                      'Plus Jakarta Sans',
+                                                                  fontSize: 13,
+                                                                  fontWeight:
+                                                                      FontWeight
+                                                                          .w400,
+                                                                  color: Color(
+                                                                      0xFF334155),
+                                                                  height: 1.45,
+                                                                ),
+                                                                children: [
+                                                                  TextSpan(
+                                                                      text: message
+                                                                          .text
+                                                                          .substring(
+                                                                              0,
+                                                                              highlightStart)),
+                                                                  TextSpan(
+                                                                      text: message
+                                                                          .text
+                                                                          .substring(
+                                                                              highlightStart,
+                                                                              highlightStart + searchedQuery.length),
+                                                                      style:
+                                                                          TextStyle(
+                                                                        backgroundColor:
+                                                                            deptColor.withValues(alpha: 0.16),
+                                                                        color: const Color(
+                                                                            0xFF0F172A),
+                                                                        fontWeight:
+                                                                            FontWeight.w700,
+                                                                      )),
+                                                                  TextSpan(
+                                                                      text: message
+                                                                          .text
+                                                                          .substring(
+                                                                              highlightStart + searchedQuery.length)),
+                                                                ],
+                                                              ),
+                                                            ),
+                                                    ],
+                                                  ),
+                                                ),
+                                              ],
                                             ),
-                                            trailing: Text(
-                                                _formatTime(message.timestamp),
-                                                style: const TextStyle(
-                                                    fontFamily:
-                                                        'Plus Jakarta Sans',
-                                                    fontSize: 11,
-                                                    color: Color(0xFF64748B))),
                                           );
                                         },
                                       ),
@@ -1676,8 +2049,24 @@ class _DepartmentChatViewState extends State<DepartmentChatView> {
               ),
             ),
             actions: [
-              TextButton(
+              OutlinedButton(
                 onPressed: () => Navigator.pop(dialogContext),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: const Color(0xFF0F172A),
+                  side: const BorderSide(color: _border),
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 16,
+                    vertical: 10,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  textStyle: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
                 child: const Text('Close'),
               ),
             ],

@@ -8,6 +8,7 @@ import '../../widgets/header.dart';
 import '../../widgets/sidebar.dart';
 import '../../widgets/birthday_section.dart';
 import '../../services/api_service.dart';
+import 'dashboard_action_panels.dart';
 
 class HRDashboardView extends StatefulWidget {
   final DateTime Function()? currentTimeProvider;
@@ -108,6 +109,13 @@ class _HRDashboardViewState extends State<HRDashboardView>
         final hrProvider = context.read<HRProvider>();
         if (!hrProvider.hasLoadedApiDashboard && ApiService.hasToken) {
           hrProvider.fetchDashboardData();
+        } else if (ApiService.hasToken) {
+          if (!hrProvider.hasLoadedShiftStatus) {
+            unawaited(hrProvider.loadShiftStatus());
+          }
+          if (!hrProvider.hasLoadedLeaveBalance) {
+            unawaited(hrProvider.loadLeaveBalance());
+          }
         }
       }
     });
@@ -478,6 +486,10 @@ class _HRDashboardViewState extends State<HRDashboardView>
               },
             ),
             const SizedBox(height: 28),
+
+            // Attendance & Shift Actions + Leave Balance & Quick Request
+            const DashboardActionPanels(),
+            const SizedBox(height: 24),
 
             // Member's Leave Section
             Row(

@@ -2249,41 +2249,266 @@ class ApiService {
     throw Exception(message);
   }
 
-  // --- Staff Self-Service Attendance & Leaves ---
+  // --- Self-Service & HR Shift Attendance / Leave Actions ---
+
+  static Map<String, dynamic> _decodeResponseMap(String body) {
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(body);
+    } catch (_) {
+      return const {};
+    }
+    if (decoded is Map<String, dynamic>) return decoded;
+    if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    return const {};
+  }
+
+  static Future<Map<String, dynamic>> _postWithFallback({
+    required List<String> paths,
+    Map<String, dynamic>? body,
+    required String errorPrefix,
+  }) async {
+    for (int i = 0; i < paths.length; i++) {
+      final path = paths[i];
+      final response = await client.post(
+        Uri.parse('$baseUrl$path'),
+        headers: _headers(),
+        body: body != null ? jsonEncode(body) : null,
+      );
+      final decoded = _decodeResponseMap(response.body);
+      if (response.statusCode == 200 || response.statusCode == 201) {
+        return decoded.isNotEmpty ? decoded : {'success': true};
+      }
+      final isNotFound = response.statusCode == 404 || response.statusCode == 405;
+      if (isNotFound && i < paths.length - 1) {
+        continue;
+      }
+      final message = decoded['message']?.toString() ??
+          '$errorPrefix (HTTP ${response.statusCode})';
+      throw Exception(message);
+    }
+    throw Exception(errorPrefix);
+  }
+
+  static Future<Map<String, dynamic>> _getWithFallback({
+    required List<String> paths,
+    Map<String, String>? queryParameters,
+    required String errorPrefix,
+  }) async {
+    for (int i = 0; i < paths.length; i++) {
+      final path = paths[i];
+      final uri = Uri.parse('$baseUrl$path').replace(
+        queryParameters:
+            (queryParameters == null || queryParameters.isEmpty)
+                ? null
+                : queryParameters,
+      );
+      final response = await client.get(uri, headers: _headers());
+      final decoded = _decodeResponseMap(response.body);
+      if (response.statusCode >= 200 && response.statusCode < 300) {
+        return decoded.isNotEmpty ? decoded : {'success': true};
+      }
+      final isNotFound = response.statusCode == 404 || response.statusCode == 405;
+      if (isNotFound && i < paths.length - 1) {
+        continue;
+      }
+      final message = decoded['message']?.toString() ??
+          '$errorPrefix (HTTP ${response.statusCode})';
+      throw Exception(message);
+    }
+    throw Exception(errorPrefix);
+  }
+
+  /// Fetches today's shift status & attendance summary (`GET /api/hr/attendance/shift-status`
+  /// / `/api/hr/attendance/today`, falling back to `/api/staff/attendance/...`).
+  static Future<Map<String, dynamic>> getShiftStatus({bool? isStaff}) async {
+    final useStaff = isStaff ?? isStaffRole;
+    final paths = useStaff
+        ? const [
+            '/api/staff/attendance/shift-status',
+            '/api/staff/attendance/today',
+          ]
+        : const [
+            '/api/hr/attendance/shift-status',
+            '/api/hr/attendance/today',
+            '/api/staff/attendance/shift-status',
+            '/api/staff/attendance/today',
+          ];
+    return _getWithFallback(
+      paths: paths,
+      errorPrefix: 'Failed to load shift status',
+    );
+  }
+
+  /// Dispatches HR self check-in to `POST /api/hr/attendance/check-in`
+  /// (with fallback to `/api/staff/attendance/check-in` on 404).
+  static Future<Map<String, dynamic>> hrCheckIn({
+    String? workMode,
+    String? remarks,
+  }) async {
+    return _postWithFallback(
+      paths: const [
+        '/api/hr/attendance/check-in',
+        '/api/staff/attendance/check-in',
+      ],
+      body: {
+        if (workMode != null && workMode.isNotEmpty) 'workMode': workMode,
+        if (remarks != null && remarks.isNotEmpty) 'remarks': remarks,
+      },
+      errorPrefix: 'Check-in failed',
+    );
+  }
+
+  /// Dispatches HR self check-out to `POST /api/hr/attendance/check-out`
+  /// (with fallback to `/api/staff/attendance/check-out` on 404).
+  static Future<Map<String, dynamic>> hrCheckOut({
+    String? workMode,
+    String? remarks,
+  }) async {
+    final payload = <String, dynamic>{
+      if (workMode != null && workMode.isNotEmpty) 'workMode': workMode,
+      if (remarks != null && remarks.isNotEmpty) 'remarks': remarks,
+    };
+    return _postWithFallback(
+      paths: const [
+        '/api/hr/attendance/check-out',
+        '/api/staff/attendance/check-out',
+      ],
+      body: payload.isEmpty ? null : payload,
+      errorPrefix: 'Check-out failed',
+    );
+  }
+
+  /// Dispatches HR break start to `POST /api/hr/attendance/break-start`
+  /// (with fallback to `/api/staff/attendance/break-start` on 404).
+  static Future<Map<String, dynamic>> hrStartBreak({
+    required String breakType,
+    String? remarks,
+  }) async {
+    return _postWithFallback(
+      paths: const [
+        '/api/hr/attendance/break-start',
+        '/api/staff/attendance/break-start',
+      ],
+      body: {
+        'breakType': breakType,
+        if (remarks != null && remarks.isNotEmpty) 'remarks': remarks,
+      },
+      errorPrefix: 'Start break failed',
+    );
+  }
+
+  /// Dispatches HR break end to `POST /api/hr/attendance/break-end`
+  /// (with fallback to `/api/staff/attendance/break-end` on 404).
+  static Future<Map<String, dynamic>> hrEndBreak({
+    String? activeBreakId,
+    String? remarks,
+  }) async {
+    final payload = <String, dynamic>{
+      if (activeBreakId != null && activeBreakId.isNotEmpty)
+        'activeBreakId': activeBreakId,
+      if (remarks != null && remarks.isNotEmpty) 'remarks': remarks,
+    };
+    return _postWithFallback(
+      paths: const [
+        '/api/hr/attendance/break-end',
+        '/api/staff/attendance/break-end',
+      ],
+      body: payload.isEmpty ? null : payload,
+      errorPrefix: 'End break failed',
+    );
+  }
+
+  /// Fetches leave quota & balance summary from `GET /api/hr/leaves/balance`
+  /// (with alias `/api/hr/leave-balance` & `/api/staff/leaves/balance` fallback).
+  static Future<Map<String, dynamic>> getLeaveBalance({
+    int? year,
+    String? employeeId,
+    bool? isStaff,
+  }) async {
+    final useStaff = isStaff ?? isStaffRole;
+    final paths = useStaff
+        ? const [
+            '/api/staff/leaves/balance',
+            '/api/staff/leave-balance',
+          ]
+        : const [
+            '/api/hr/leaves/balance',
+            '/api/hr/leave-balance',
+            '/api/staff/leaves/balance',
+          ];
+    final query = <String, String>{
+      if (year != null) 'year': year.toString(),
+      if (employeeId != null && employeeId.trim().isNotEmpty)
+        'employeeId': employeeId.trim(),
+    };
+    return _getWithFallback(
+      paths: paths,
+      queryParameters: query,
+      errorPrefix: 'Failed to load leave balance',
+    );
+  }
+
+  /// Submits a leave request via `POST /api/hr/leaves` (with fallback to `/api/staff/leaves`
+  /// on 404) and returns the full response map containing the created leave & updated balances.
+  static Future<Map<String, dynamic>> applyHrLeave({
+    required String leaveType,
+    required String startDate,
+    required String endDate,
+    String durationType = 'FULL_DAY',
+    String? halfDaySession,
+    required String reason,
+    String? medicalDocumentPath,
+  }) async {
+    return _postWithFallback(
+      paths: const [
+        '/api/hr/leaves',
+        '/api/staff/leaves',
+      ],
+      body: {
+        'leaveType': leaveType,
+        'startDate': startDate,
+        'endDate': endDate,
+        'durationType': durationType,
+        if (halfDaySession != null && halfDaySession.isNotEmpty)
+          'halfDaySession': halfDaySession,
+        'reason': reason,
+        if (medicalDocumentPath != null && medicalDocumentPath.isNotEmpty)
+          'medicalDocumentPath': medicalDocumentPath,
+      },
+      errorPrefix: 'Failed to submit leave request',
+    );
+  }
 
   /// Dispatches staff check-in to `POST /api/staff/attendance/check-in`.
-  static Future<Map<String, dynamic>> staffCheckIn({String? workMode}) async {
-    final response = await client.post(
-      Uri.parse('${AppConfig.apiBaseUrl}/api/staff/attendance/check-in'),
-      headers: _headers(),
-      body: jsonEncode({
+  static Future<Map<String, dynamic>> staffCheckIn({
+    String? workMode,
+    String? remarks,
+  }) async {
+    return _postWithFallback(
+      paths: const ['/api/staff/attendance/check-in'],
+      body: {
         if (workMode != null && workMode.isNotEmpty) 'workMode': workMode,
-      }),
+        if (remarks != null && remarks.isNotEmpty) 'remarks': remarks,
+      },
+      errorPrefix: 'Check-in failed',
     );
-    final decoded = jsonDecode(response.body);
-    if (response.statusCode == 200 || response.statusCode == 201) {
-      return decoded is Map<String, dynamic> ? decoded : {'success': true};
-    }
-    final message = (decoded is Map && decoded['message'] != null)
-        ? decoded['message'].toString()
-        : 'Check-in failed (HTTP ${response.statusCode})';
-    throw Exception(message);
   }
 
   /// Dispatches staff check-out to `POST /api/staff/attendance/check-out`.
-  static Future<Map<String, dynamic>> staffCheckOut() async {
-    final response = await client.post(
-      Uri.parse('${AppConfig.apiBaseUrl}/api/staff/attendance/check-out'),
-      headers: _headers(),
+  static Future<Map<String, dynamic>> staffCheckOut({
+    String? workMode,
+    String? remarks,
+  }) async {
+    final payload = <String, dynamic>{
+      if (workMode != null && workMode.isNotEmpty) 'workMode': workMode,
+      if (remarks != null && remarks.isNotEmpty) 'remarks': remarks,
+    };
+    return _postWithFallback(
+      paths: const ['/api/staff/attendance/check-out'],
+      body: payload.isEmpty ? null : payload,
+      errorPrefix: 'Check-out failed',
     );
-    final decoded = jsonDecode(response.body);
-    if (response.statusCode == 200 || response.statusCode == 201) {
-      return decoded is Map<String, dynamic> ? decoded : {'success': true};
-    }
-    final message = (decoded is Map && decoded['message'] != null)
-        ? decoded['message'].toString()
-        : 'Check-out failed (HTTP ${response.statusCode})';
-    throw Exception(message);
   }
 
   /// Dispatches staff break start to `POST /api/staff/attendance/break-start`.
@@ -2291,22 +2516,14 @@ class ApiService {
     required String breakType,
     String? remarks,
   }) async {
-    final response = await client.post(
-      Uri.parse('${AppConfig.apiBaseUrl}/api/staff/attendance/break-start'),
-      headers: _headers(),
-      body: jsonEncode({
+    return _postWithFallback(
+      paths: const ['/api/staff/attendance/break-start'],
+      body: {
         'breakType': breakType,
         if (remarks != null && remarks.isNotEmpty) 'remarks': remarks,
-      }),
+      },
+      errorPrefix: 'Start break failed',
     );
-    final decoded = jsonDecode(response.body);
-    if (response.statusCode == 200 || response.statusCode == 201) {
-      return decoded is Map<String, dynamic> ? decoded : {'success': true};
-    }
-    final message = (decoded is Map && decoded['message'] != null)
-        ? decoded['message'].toString()
-        : 'Start break failed (HTTP ${response.statusCode})';
-    throw Exception(message);
   }
 
   /// Dispatches staff break end to `POST /api/staff/attendance/break-end`.
@@ -2314,23 +2531,16 @@ class ApiService {
     String? activeBreakId,
     String? remarks,
   }) async {
-    final response = await client.post(
-      Uri.parse('${AppConfig.apiBaseUrl}/api/staff/attendance/break-end'),
-      headers: _headers(),
-      body: jsonEncode({
-        if (activeBreakId != null && activeBreakId.isNotEmpty)
-          'activeBreakId': activeBreakId,
-        if (remarks != null && remarks.isNotEmpty) 'remarks': remarks,
-      }),
+    final payload = <String, dynamic>{
+      if (activeBreakId != null && activeBreakId.isNotEmpty)
+        'activeBreakId': activeBreakId,
+      if (remarks != null && remarks.isNotEmpty) 'remarks': remarks,
+    };
+    return _postWithFallback(
+      paths: const ['/api/staff/attendance/break-end'],
+      body: payload.isEmpty ? null : payload,
+      errorPrefix: 'End break failed',
     );
-    final decoded = jsonDecode(response.body);
-    if (response.statusCode == 200 || response.statusCode == 201) {
-      return decoded is Map<String, dynamic> ? decoded : {'success': true};
-    }
-    final message = (decoded is Map && decoded['message'] != null)
-        ? decoded['message'].toString()
-        : 'End break failed (HTTP ${response.statusCode})';
-    throw Exception(message);
   }
 
   /// Fetches historical attendance logs for the authenticated staff user.
@@ -2355,6 +2565,35 @@ class ApiService {
     throw Exception(message);
   }
 
+  /// Submits a new leave request for the authenticated staff member and returns the raw response.
+  static Future<Map<String, dynamic>> applyStaffLeaveWithResponse({
+    required String leaveType,
+    required String fromDate,
+    required String toDate,
+    String durationType = 'FULL_DAY',
+    String? halfDaySession,
+    required String reason,
+    String? medicalDocumentPath,
+  }) async {
+    return _postWithFallback(
+      paths: const ['/api/staff/leaves'],
+      body: {
+        'leaveType': leaveType,
+        'startDate': fromDate,
+        'endDate': toDate,
+        'fromDate': fromDate,
+        'toDate': toDate,
+        'durationType': durationType,
+        if (halfDaySession != null && halfDaySession.isNotEmpty)
+          'halfDaySession': halfDaySession,
+        'reason': reason,
+        if (medicalDocumentPath != null && medicalDocumentPath.isNotEmpty)
+          'medicalDocumentPath': medicalDocumentPath,
+      },
+      errorPrefix: 'Failed to submit leave request',
+    );
+  }
+
   /// Submits a new leave request for the authenticated staff member.
   static Future<bool> applyStaffLeave({
     required String leaveType,
@@ -2363,26 +2602,14 @@ class ApiService {
     required String reason,
     String? medicalDocumentPath,
   }) async {
-    final response = await client.post(
-      Uri.parse('${AppConfig.apiBaseUrl}/api/staff/leaves'),
-      headers: _headers(),
-      body: jsonEncode({
-        'leaveType': leaveType,
-        'fromDate': fromDate,
-        'toDate': toDate,
-        'reason': reason,
-        if (medicalDocumentPath != null)
-          'medicalDocumentPath': medicalDocumentPath,
-      }),
+    await applyStaffLeaveWithResponse(
+      leaveType: leaveType,
+      fromDate: fromDate,
+      toDate: toDate,
+      reason: reason,
+      medicalDocumentPath: medicalDocumentPath,
     );
-    if (response.statusCode == 200 || response.statusCode == 201) {
-      return true;
-    }
-    final decoded = jsonDecode(response.body);
-    final message = (decoded is Map && decoded['message'] != null)
-        ? decoded['message'].toString()
-        : 'Failed to submit leave request (HTTP ${response.statusCode})';
-    throw Exception(message);
+    return true;
   }
 
   // --- Payroll Processing (Screen 8 API Integration) ---
