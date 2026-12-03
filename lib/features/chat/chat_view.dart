@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/hr_provider.dart';
+import '../../widgets/header.dart';
+import '../../widgets/sidebar.dart';
 
 class ChatView extends StatelessWidget {
   const ChatView({super.key});
@@ -17,6 +19,8 @@ class ChatView extends StatelessWidget {
 
     return Scaffold(
       backgroundColor: _bgGray,
+      appBar: const Header(),
+      drawer: const AppSidebar(isDrawer: true),
       body: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

@@ -1532,6 +1532,7 @@ class _EditStaffDialogState extends State<_EditStaffDialog> {
     Widget? prefixIcon,
     Widget? suffixIcon,
     String? helperText,
+    BoxConstraints? prefixIconConstraints,
   }) {
     return InputDecoration(
       isDense: true,
@@ -1551,8 +1552,10 @@ class _EditStaffDialogState extends State<_EditStaffDialog> {
         height: 1.35,
       ),
       prefixIcon: prefixIcon,
-      prefixIconConstraints:
-          const BoxConstraints(minWidth: 28, minHeight: 28),
+      prefixIconConstraints: prefixIconConstraints ??
+          (prefixIcon != null
+              ? const BoxConstraints(minWidth: 32, minHeight: 28)
+              : const BoxConstraints(minWidth: 0, minHeight: 0)),
       suffixIcon: suffixIcon,
       suffixIconConstraints:
           const BoxConstraints(minWidth: 28, minHeight: 28),
@@ -1793,10 +1796,12 @@ class _EditStaffDialogState extends State<_EditStaffDialog> {
                         decoration: _underlineInputDecor(
                           hintText: 'New Password',
                           prefixIcon: const Padding(
-                            padding: EdgeInsets.only(right: 8),
+                            padding: EdgeInsets.only(right: 12),
                             child: Icon(Icons.lock_outline,
                                 size: 18, color: Color(0xFF64748B)),
                           ),
+                          prefixIconConstraints:
+                              const BoxConstraints(minWidth: 32, minHeight: 28),
                           suffixIcon: IconButton(
                             icon: Icon(
                               _obscureNewPassword

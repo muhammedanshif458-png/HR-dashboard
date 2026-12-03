@@ -122,7 +122,7 @@ void main() {
     });
 
     test(
-        'falls back single-word name to lastName to satisfy backend validation',
+        'sends single-word name with empty lastName without duplicating firstName',
         () async {
       late http.Request postRequest;
       ApiService.setToken('test-admin-jwt-token');
@@ -137,8 +137,9 @@ void main() {
               'data': {
                 '_id': 'mongo-emp-102',
                 'employeeId': 'EMP-102',
+                'name': 'Priya',
                 'firstName': 'Priya',
-                'lastName': 'Priya',
+                'lastName': '',
                 'email': 'priya@lysoftware.com',
                 'phone': '9876500002',
                 'department': 'Design',
@@ -152,12 +153,25 @@ void main() {
             request.url.path == '/api/hr/employees') {
           return http.Response(
             jsonEncode({
-              'data': [],
+              'data': [
+                {
+                  '_id': 'mongo-emp-102',
+                  'employeeId': 'EMP-102',
+                  'name': 'Priya',
+                  'firstName': 'Priya',
+                  'lastName': '',
+                  'email': 'priya@lysoftware.com',
+                  'phone': '9876500002',
+                  'department': 'Design',
+                  'designation': 'UI Designer',
+                  'status': 'ACTIVE',
+                }
+              ],
               'pagination': {
                 'page': 1,
                 'limit': 20,
-                'total': 0,
-                'totalPages': 0
+                'total': 1,
+                'totalPages': 1
               }
             }),
             200,
@@ -177,8 +191,12 @@ void main() {
 
       expect(success, isTrue);
       final body = jsonDecode(postRequest.body) as Map<String, dynamic>;
+      expect(body['name'], 'Priya');
       expect(body['firstName'], 'Priya');
-      expect(body['lastName'], 'Priya');
+      expect(body['lastName'], '');
+
+      // Verify single name is preserved in the employee directory without duplication
+      expect(provider.employeeDirectory.first.name, 'Priya');
     });
 
     test('handles 409 duplicate email conflict and does not claim success',

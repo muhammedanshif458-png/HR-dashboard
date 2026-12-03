@@ -4,6 +4,7 @@ import '../../providers/hr_provider.dart';
 import '../../models/department.dart';
 import '../../models/staff.dart';
 import '../../core/department_helper.dart';
+import '../../widgets/header.dart';
 import '../../widgets/sidebar.dart';
 
 class DepartmentsView extends StatefulWidget {
@@ -30,7 +31,7 @@ class _DepartmentsViewState extends State<DepartmentsView> {
 
     return Scaffold(
       backgroundColor: const Color(0xFFF8FAFC),
-      appBar: _buildAppBar(context, hrProvider),
+      appBar: const Header(),
       drawer: const AppSidebar(isDrawer: true),
       body: SingleChildScrollView(
         padding: const EdgeInsets.symmetric(horizontal: 28.0, vertical: 20.0),
@@ -50,87 +51,6 @@ class _DepartmentsViewState extends State<DepartmentsView> {
           ],
         ),
       ),
-    );
-  }
-
-  PreferredSizeWidget _buildAppBar(BuildContext context, HRProvider hrProvider) {
-    final isWide = MediaQuery.of(context).size.width >= 1024;
-    final currentUser = hrProvider.currentUser;
-    final rawName = currentUser?.name;
-    final userName = (rawName != null && rawName.isNotEmpty && rawName != 'Super Admin')
-        ? rawName
-        : 'Admin';
-    final userInitials = (rawName != null && rawName.isNotEmpty && rawName != 'Super Admin')
-        ? (rawName.contains(' ')
-            ? '${rawName.split(' ')[0][0]}${rawName.split(' ')[1][0]}'
-            : rawName[0])
-        : 'SA';
-    const userRole = 'HQ Org Lead';
-
-    return AppBar(
-      backgroundColor: const Color(0xFFF8FAFC),
-      surfaceTintColor: Colors.transparent,
-      elevation: 0,
-      scrolledUnderElevation: 0,
-      toolbarHeight: 64,
-      automaticallyImplyLeading: !isWide,
-      leading: !isWide
-          ? Builder(
-              builder: (ctx) => IconButton(
-                icon: const Icon(Icons.menu_rounded, color: Color(0xFF0F172A)),
-                tooltip: 'Open Menu',
-                onPressed: () => Scaffold.of(ctx).openDrawer(),
-              ),
-            )
-          : null,
-      actions: [
-        Padding(
-          padding: const EdgeInsets.only(right: 28.0),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              CircleAvatar(
-                radius: 18,
-                backgroundColor: const Color(0xFF0F172A),
-                child: Text(
-                  userInitials,
-                  style: const TextStyle(
-                    fontFamily: 'Plus Jakarta Sans',
-                    color: Colors.white,
-                    fontWeight: FontWeight.w800,
-                    fontSize: 12,
-                  ),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    userName,
-                    style: const TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 13,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0F172A),
-                    ),
-                  ),
-                  const Text(
-                    userRole,
-                    style: TextStyle(
-                      fontFamily: 'Plus Jakarta Sans',
-                      fontSize: 11,
-                      fontWeight: FontWeight.w500,
-                      color: Color(0xFF64748B),
-                    ),
-                  ),
-                ],
-              ),
-            ],
-          ),
-        ),
-      ],
     );
   }
 

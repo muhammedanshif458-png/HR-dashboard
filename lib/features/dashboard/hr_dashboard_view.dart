@@ -149,12 +149,14 @@ class _HRDashboardViewState extends State<HRDashboardView>
     try {
       final count = await ApiService.getCheckedOutCount();
       if (mounted) {
+        context.read<HRProvider>().setCheckedOutCount(count);
         setState(() {
           _checkedOutCount = count;
         });
       }
     } catch (_) {
       if (mounted) {
+        context.read<HRProvider>().setCheckedOutCount(0);
         setState(() {
           _checkedOutCount = 0;
         });
@@ -319,17 +321,17 @@ class _HRDashboardViewState extends State<HRDashboardView>
                           statusFilter: 'inactive'),
                     ),
 
-                    // 7. Checking / Open Tasks
+                    // 7. Checking (Currently Checked In)
                     _buildStatCard(
                       context: context,
                       width: cardWidth,
                       backgroundColor: const Color(0xFFEAF4FE),
                       icon: Icons.person_outline_rounded,
                       iconColor: const Color(0xFF0284C7),
-                      label: 'checking',
-                      alternateLabelForFinder: 'Open Tasks',
-                      value: placeholder ?? '${metrics.openTasks}',
-                      onTap: () => hrProvider.navigateToTasks(),
+                      label: 'Checking',
+                      alternateLabelForFinder: 'checking',
+                      value: placeholder ?? '${metrics.checkingCount}',
+                      onTap: () => hrProvider.navigateToChecking(),
                     ),
 
                     // 8. Checked Out
@@ -339,9 +341,9 @@ class _HRDashboardViewState extends State<HRDashboardView>
                       backgroundColor: const Color(0xFFFFEFE4),
                       icon: Icons.logout_rounded,
                       iconColor: const Color(0xFFF43F5E),
-                      label: 'cheked out',
-                      alternateLabelForFinder: 'Checked Out',
-                      value: placeholder ?? '$_checkedOutCount',
+                      label: 'Checked Out',
+                      value: placeholder ??
+                          '${metrics.checkedOutCount > 0 ? metrics.checkedOutCount : _checkedOutCount}',
                       onTap: () => hrProvider.navigateToAttendance(
                           statusFilter: 'Checked Out'),
                     ),
@@ -437,7 +439,8 @@ class _HRDashboardViewState extends State<HRDashboardView>
                       valueSubtitle: 'On Holiday',
                       title: 'On Leave Today',
                       subtitle: 'No scheduled time-off',
-                      onTap: () => hrProvider.navigateToLeaveManagement(),
+                      onTap: () => hrProvider.navigateToLeaveManagement(
+                          statusFilter: 'Approved'),
                     ),
 
                     // 2. Late Check-ins
@@ -468,7 +471,7 @@ class _HRDashboardViewState extends State<HRDashboardView>
                       value: placeholder ?? '${metrics.notCheckedIn}',
                       valueSubtitle: 'Staff',
                       title: 'Not Checked In',
-                      onTap: () => hrProvider.navigateToAttendance(),
+                      onTap: () => hrProvider.navigateToNotCheckedIn(),
                     ),
                   ],
                 );

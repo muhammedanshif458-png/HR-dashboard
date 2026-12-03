@@ -1,4 +1,5 @@
 import 'staff.dart';
+import '../core/department_helper.dart';
 import '../utils/date_time_utils.dart';
 
 class AttendanceBreakItem {
@@ -215,7 +216,16 @@ class Attendance {
       final emp = json['employee'] as Map;
       final fName = (emp['firstName'] ?? '').toString().trim();
       final lName = (emp['lastName'] ?? '').toString().trim();
-      empName = '$fName $lName'.trim();
+      final pName = (emp['name'] ?? '').toString().trim();
+      if (fName.isNotEmpty &&
+          lName.isNotEmpty &&
+          fName.toLowerCase() == lName.toLowerCase()) {
+        empName = fName;
+      } else if (pName.isNotEmpty) {
+        empName = pName;
+      } else {
+        empName = '$fName $lName'.trim();
+      }
     }
     if (empName.isEmpty && json['employeeName'] != null) {
       empName = json['employeeName'].toString().trim();
@@ -526,9 +536,18 @@ class Task {
         empId = emp['employeeId']?.toString() ?? '';
       }
       if (empName.isEmpty) {
-        final fName = emp['firstName']?.toString() ?? '';
-        final lName = emp['lastName']?.toString() ?? '';
-        empName = '$fName $lName'.trim();
+        final fName = emp['firstName']?.toString().trim() ?? '';
+        final lName = emp['lastName']?.toString().trim() ?? '';
+        final pName = emp['name']?.toString().trim() ?? '';
+        if (fName.isNotEmpty &&
+            lName.isNotEmpty &&
+            fName.toLowerCase() == lName.toLowerCase()) {
+          empName = fName;
+        } else if (pName.isNotEmpty) {
+          empName = pName;
+        } else {
+          empName = '$fName $lName'.trim();
+        }
       }
     } else if (json['employee'] is String && sId.isEmpty) {
       sId = json['employee'].toString();
@@ -860,7 +879,18 @@ class LeaveRequest {
 
     if (json['employee'] is Map) {
       final emp = json['employee'] as Map<String, dynamic>;
-      empName = '${emp['firstName'] ?? ''} ${emp['lastName'] ?? ''}'.trim();
+      final fName = (emp['firstName'] ?? '').toString().trim();
+      final lName = (emp['lastName'] ?? '').toString().trim();
+      final pName = (emp['name'] ?? '').toString().trim();
+      if (fName.isNotEmpty &&
+          lName.isNotEmpty &&
+          fName.toLowerCase() == lName.toLowerCase()) {
+        empName = fName;
+      } else if (pName.isNotEmpty) {
+        empName = pName;
+      } else {
+        empName = '$fName $lName'.trim();
+      }
       empEmail = emp['email'] ?? '';
       dept = emp['department'] ?? '';
       sId = emp['employeeId'] ?? emp['_id'] ?? sId;
@@ -1071,6 +1101,12 @@ class DailyUpdate {
   final String updateText;
   final String? createdAt;
 
+  /// Backend review workflow: 'PENDING' or 'REVIEWED'.
+  final String reviewStatus;
+
+  /// HR comments + staff replies on this update.
+  final int commentCount;
+
   DailyUpdate({
     required this.id,
     required this.staffId,
@@ -1081,7 +1117,25 @@ class DailyUpdate {
     required this.date,
     required this.updateText,
     this.createdAt,
+    this.reviewStatus = 'PENDING',
+    this.commentCount = 0,
   });
+
+  bool get isReviewed => reviewStatus == 'REVIEWED';
+
+  DailyUpdate copyWith({String? reviewStatus, int? commentCount}) => DailyUpdate(
+        id: id,
+        staffId: staffId,
+        employeeId: employeeId,
+        employeeName: employeeName,
+        department: department,
+        title: title,
+        date: date,
+        updateText: updateText,
+        createdAt: createdAt,
+        reviewStatus: reviewStatus ?? this.reviewStatus,
+        commentCount: commentCount ?? this.commentCount,
+      );
 
   factory DailyUpdate.fromJson(Map<String, dynamic> json) {
     final employee = json['employee'] is Map
@@ -1122,6 +1176,11 @@ class DailyUpdate {
           json['description']?.toString() ??
           '',
       createdAt: createdAt,
+      reviewStatus:
+          (json['reviewStatus']?.toString() ?? 'PENDING').toUpperCase(),
+      commentCount: json['commentCount'] is num
+          ? (json['commentCount'] as num).toInt()
+          : int.tryParse(json['commentCount']?.toString() ?? '') ?? 0,
     );
   }
 
@@ -1137,6 +1196,45 @@ class DailyUpdate {
       'updateText': updateText,
       if (createdAt != null) 'createdAt': createdAt,
     };
+  }
+}
+
+/// HR comment or staff reply on a daily work update.
+class DailyUpdateComment {
+  final String id;
+  final String? parentId;
+  final String text;
+  final String authorName;
+
+  /// 'HR', 'SUPER_ADMIN' or 'STAFF'.
+  final String authorRole;
+  final bool isEdited;
+  final DateTime? createdAt;
+
+  const DailyUpdateComment({
+    required this.id,
+    this.parentId,
+    required this.text,
+    this.authorName = '',
+    this.authorRole = '',
+    this.isEdited = false,
+    this.createdAt,
+  });
+
+  bool get isFromHR => authorRole == 'HR' || authorRole == 'SUPER_ADMIN';
+
+  factory DailyUpdateComment.fromJson(Map<String, dynamic> json) {
+    final parent = json['parentId']?.toString();
+    return DailyUpdateComment(
+      id: json['id']?.toString() ?? json['_id']?.toString() ?? '',
+      parentId: (parent == null || parent.isEmpty) ? null : parent,
+      text: json['text']?.toString() ?? '',
+      authorName: json['authorName']?.toString() ?? '',
+      authorRole: (json['authorRole']?.toString() ?? '').toUpperCase(),
+      isEdited: json['isEdited'] == true,
+      createdAt:
+          DateTime.tryParse(json['createdAt']?.toString() ?? '')?.toLocal(),
+    );
   }
 }
 
@@ -1599,15 +1697,22 @@ class EmployeePayrollRecord {
         '';
     final employeeId =
         emp['employeeId']?.toString() ?? json['employeeId']?.toString() ?? '';
-    final firstName = emp['firstName']?.toString() ?? '';
-    final lastName = emp['lastName']?.toString() ?? '';
-    final rawName =
-        (emp['name'] != null && emp['name'].toString().trim().isNotEmpty)
-            ? emp['name'].toString().trim()
-            : (json['employeeName'] != null &&
-                    json['employeeName'].toString().trim().isNotEmpty)
-                ? json['employeeName'].toString().trim()
-                : '$firstName $lastName'.trim();
+    final firstName = emp['firstName']?.toString().trim() ?? '';
+    final lastName = emp['lastName']?.toString().trim() ?? '';
+    final pName = emp['name']?.toString().trim() ?? '';
+    final eName = json['employeeName']?.toString().trim() ?? '';
+    String rawName;
+    if (firstName.isNotEmpty &&
+        lastName.isNotEmpty &&
+        firstName.toLowerCase() == lastName.toLowerCase()) {
+      rawName = firstName;
+    } else if (pName.isNotEmpty) {
+      rawName = pName;
+    } else if (eName.isNotEmpty) {
+      rawName = eName;
+    } else {
+      rawName = '$firstName $lastName'.trim();
+    }
     final name = rawName.isNotEmpty ? rawName : employeeId;
     final department =
         emp['department']?.toString() ?? json['department']?.toString() ?? '';
@@ -1631,6 +1736,57 @@ class EmployeePayrollRecord {
     final hasConflicts =
         json['hasUnresolvedConflicts'] == true || conflictCount > 0;
 
+    final parsedYear = (json['year'] as num?)?.toInt() ?? DateTime.now().year;
+    final parsedMonth =
+        (json['month'] as num?)?.toInt() ?? DateTime.now().month;
+    final rawCalendarDays = (json['calendarDays'] as num?)?.toInt() ?? 0;
+    final breakdown = (json['calculationBreakdown'] is Map)
+        ? json['calculationBreakdown'] as Map
+        : null;
+    final rawStandardWorkingDays =
+        ((json['standardWorkingDays'] ?? breakdown?['standardWorkingDays'])
+                as num?)
+            ?.toInt();
+    final rawWorkingDays =
+        ((json['workingDays'] ?? json['scheduledWorkingDays']) as num?)
+            ?.toInt();
+    final isFutureJoiner = json['isFutureJoiner'] == true;
+    final fallbackStandardWorkingDays = DepartmentHelper.getStandardWorkingDays(
+      department: department,
+      year: parsedYear,
+      month: parsedMonth,
+    );
+
+    final int resolvedStandardWorkingDays;
+    if (isFutureJoiner) {
+      resolvedStandardWorkingDays = rawStandardWorkingDays ?? 0;
+    } else if (rawStandardWorkingDays != null && rawStandardWorkingDays > 0) {
+      resolvedStandardWorkingDays = rawStandardWorkingDays;
+    } else if (rawWorkingDays != null && rawWorkingDays > 0) {
+      resolvedStandardWorkingDays = rawWorkingDays;
+    } else {
+      resolvedStandardWorkingDays = fallbackStandardWorkingDays;
+    }
+
+    final resolvedWorkingDays =
+        (rawWorkingDays != null && (rawWorkingDays > 0 || isFutureJoiner))
+            ? rawWorkingDays
+            : resolvedStandardWorkingDays;
+
+    final grossSalary = (json['monthlyBaseSalary'] ??
+                json['grossSalary'] ??
+                json['grossPay'] as num?)
+            ?.toDouble() ??
+        salary;
+    final parsedDailyRate =
+        (json['dailySalary'] ?? json['dailyRate'] as num?)?.toDouble();
+    final resolvedDailyRate = (parsedDailyRate != null &&
+            (parsedDailyRate > 0 || isFutureJoiner || grossSalary <= 0))
+        ? parsedDailyRate
+        : (resolvedStandardWorkingDays > 0
+            ? grossSalary / resolvedStandardWorkingDays
+            : 0.0);
+
     return EmployeePayrollRecord(
       id: id,
       employeeId: employeeId,
@@ -1642,15 +1798,11 @@ class EmployeePayrollRecord {
       status: status,
       salary: salary,
       salaryCurrency: salaryCurrency,
-      year: (json['year'] as num?)?.toInt() ?? DateTime.now().year,
-      month: (json['month'] as num?)?.toInt() ?? DateTime.now().month,
-      calendarDays: (json['calendarDays'] as num?)?.toInt() ?? 0,
-      workingDays: ((json['workingDays'] ?? json['scheduledWorkingDays']) as num?)?.toInt() ??
-          ((json['standardWorkingDays'] as num?)?.toInt() ?? 0),
-      standardWorkingDays: (json['workingDays'] ?? json['scheduledWorkingDays'] ??
-              json['standardWorkingDays'] as num?)
-          ?.toInt() ??
-          0,
+      year: parsedYear,
+      month: parsedMonth,
+      calendarDays: rawCalendarDays,
+      workingDays: resolvedWorkingDays,
+      standardWorkingDays: resolvedStandardWorkingDays,
       presentDays: (json['presentDays'] as num?)?.toDouble() ?? 0.0,
       totalPresentDays: (json['totalPresentDays'] as num?)?.toDouble(),
       halfDays: (json['halfDays'] as num?)?.toDouble() ?? 0.0,
@@ -1675,14 +1827,8 @@ class EmployeePayrollRecord {
           (json['unpaidLeaveDays'] as num?)?.toDouble() ??
           0.0,
       payableDays: (json['payableDays'] as num?)?.toDouble() ?? 0.0,
-      grossSalary: (json['monthlyBaseSalary'] ??
-              json['grossSalary'] ??
-              json['grossPay'] as num?)
-          ?.toDouble() ??
-          salary,
-      dailyRate: (json['dailySalary'] ?? json['dailyRate'] as num?)
-          ?.toDouble() ??
-          0.0,
+      grossSalary: grossSalary,
+      dailyRate: resolvedDailyRate,
       deductions: ((json['lopDeduction'] ?? json['deductions']) as num?)?.toDouble() ?? 0.0,
       lopDeduction: (json['lopDeduction'] as num?)?.toDouble(),
       netPay: ((json['netPayoutAmount'] ?? json['netSalary'] ?? json['netPay']) as num?)?.toDouble() ?? 0.0,

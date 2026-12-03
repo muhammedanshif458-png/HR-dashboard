@@ -3,7 +3,9 @@ import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:ly_hr_dashboard_flutter/features/attendance/attendance_view.dart';
 import 'package:ly_hr_dashboard_flutter/features/dashboard/hr_dashboard_view.dart';
+import 'package:ly_hr_dashboard_flutter/models/hr_models.dart';
 
 import 'package:ly_hr_dashboard_flutter/providers/hr_provider.dart';
 import 'package:ly_hr_dashboard_flutter/services/api_service.dart';
@@ -327,17 +329,17 @@ void main() {
       expect(find.text('Inactive Staff'), findsOneWidget);
       expect(find.text('Late Check-ins'), findsOneWidget);
       expect(find.text('Not Checked In'), findsOneWidget);
-      expect(find.text('Open Tasks'), findsOneWidget);
+      expect(find.text('Checking'), findsOneWidget);
       expect(find.text('Resigned (30d)'), findsOneWidget);
       expect(find.text('Checked Out'), findsOneWidget);
 
       // Verify actual counts displayed
       expect(find.text('8'), findsNWidgets(2)); // Total Staff (8) & Active Staff (8)
-      expect(find.text('6'), findsOneWidget); // Present Today (6)
+      expect(find.text('6'), findsNWidgets(2)); // Present Today (6) & Checking (6)
       expect(find.text('3'), findsOneWidget); // Late Check-ins (3)
       expect(find.text('2'), findsOneWidget); // Not Checked In (2)
       expect(find.text('1'), findsOneWidget); // Work From Home (WFH) (1)
-      expect(find.text('0'), findsNWidgets(6)); // Pending Leaves, On Leave, Open Tasks, Resigned, Inactive Staff, Checked Out
+      expect(find.text('0'), findsNWidgets(5)); // Pending Leaves, On Leave, Resigned, Inactive Staff, Checked Out
 
       // Ensure no mock numbers 76, 53, 38 exist
       expect(find.text('76'), findsNothing);
@@ -652,6 +654,614 @@ void main() {
       // Verify navigation to attendance screen with Checked Out statusFilter
       expect(provider.currentScreen, 'attendance');
       expect(provider.attendanceStatusFilter, 'Checked Out');
+    });
+
+    testWidgets(
+        'Checking card displays live checking count and navigates to Checking attendance filter (not Tasks)',
+        (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      ApiService.client = MockClient((request) async {
+        if (request.url.path == '/api/hr/attendance/checked-out') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {'count': 2}
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response('Not Found', 404);
+      });
+
+      final provider = HRProvider();
+      provider.hasLoadedApiDashboard = true;
+      provider.apiDashboardMetrics = {
+        'totalEmployees': 15,
+        'activeEmployees': 12,
+        'inactiveEmployees': 3,
+        'resignedLast30Days': 1,
+        'todayPresent': 7,
+        'todayWfh': 1,
+        'pendingLeaves': 2,
+        'onLeaveToday': 1,
+        'lateArrivals': 1,
+        'notCheckedIn': 4,
+        'openTasks': 99, // Must NOT be shown on Checking card
+      };
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<HRProvider>.value(
+          value: provider,
+          child: const MaterialApp(
+            home: HRDashboardView(),
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+
+      // Checking count = todayPresent (7) - checkedOut (2) = 5 (never openTasks 99)
+      final checkingFinder = find.text('Checking');
+      expect(checkingFinder, findsOneWidget);
+      expect(find.text('5'), findsOneWidget);
+      expect(find.text('99'), findsNothing);
+      expect(find.text('2'), findsNWidgets(2)); // Pending Leaves (2) & Checked Out (2)
+
+      // Tap Checking card
+      await tester.tap(checkingFinder);
+      await tester.pump();
+
+      expect(provider.currentScreen, 'attendance');
+      expect(provider.attendanceStatusFilter, 'Checking');
+      expect(provider.attendanceWorkModeFilter, 'all');
+    });
+
+    testWidgets(
+        'Checking card uses authoritative backend checkingCount when present and AttendanceView renders Checking filter safely',
+        (tester) async {
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      final provider = HRProvider();
+      provider.hasLoadedApiDashboard = true;
+      provider.apiDashboardMetrics = {
+        'totalEmployees': 10,
+        'activeEmployees': 10,
+        'todayPresent': 8,
+        'checkingCount': 6,
+        'checkedOutCount': 2,
+        'openTasks': 44,
+      };
+      provider.hasLoadedApiAttendance = true;
+      provider.apiAttendanceRecords = [
+        Attendance(
+          id: 'att_1',
+          staffId: 's1',
+          employeeName: 'Active CheckIn',
+          department: 'Tech',
+          date: '2026-12-01',
+          checkInTime: '09:30 AM',
+          checkOutTime: null,
+          workedDuration: '—',
+          breakDuration: '0m',
+          isLate: false,
+          status: 'Present',
+          rawStatus: 'PRESENT',
+        ),
+        Attendance(
+          id: 'att_2',
+          staffId: 's2',
+          employeeName: 'Late Active CheckIn',
+          department: 'Tech',
+          date: '2026-12-01',
+          checkInTime: '10:30 AM',
+          checkOutTime: null,
+          workedDuration: '—',
+          breakDuration: '0m',
+          isLate: true,
+          status: 'Late',
+          rawStatus: 'LATE',
+        ),
+        Attendance(
+          id: 'att_3',
+          staffId: 's3',
+          employeeName: 'Already CheckedOut',
+          department: 'Telecalling',
+          date: '2026-12-01',
+          checkInTime: '09:00 AM',
+          checkOutTime: '06:00 PM',
+          workedDuration: '9h',
+          breakDuration: '0m',
+          isLate: false,
+          status: 'Checked Out',
+          rawStatus: 'PRESENT',
+        ),
+      ];
+
+      expect(provider.dashboardMetrics.checkingCount, 6);
+      expect(provider.dashboardMetrics.checkedOutCount, 2);
+
+      provider.navigateToChecking();
+      expect(provider.currentScreen, 'attendance');
+      expect(provider.attendanceStatusFilter, 'Checking');
+      expect(
+        provider.filteredAttendanceList.map((a) => a.employeeName).toList(),
+        ['Active CheckIn', 'Late Active CheckIn'],
+      );
+
+      // Verify Checked Out filter excludes non-checked-out employees
+      provider.setAttendanceStatusFilter('Checked Out');
+      expect(
+        provider.filteredAttendanceList.map((a) => a.employeeName).toList(),
+        ['Already CheckedOut'],
+      );
+
+      // Switch back to Checking and pump AttendanceView to confirm dropdown renders without assertion
+      provider.navigateToChecking();
+      await tester.pumpWidget(
+        ChangeNotifierProvider<HRProvider>.value(
+          value: provider,
+          child: const MaterialApp(
+            home: AttendanceView(),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(tester.takeException(), isNull);
+      expect(find.text('Checking'), findsWidgets);
+    });
+
+    testWidgets(
+        'All 9 stat cards and 3 operational cards navigate cleanly without stale filters',
+        (tester) async {
+      tester.view.physicalSize = const Size(1400, 1200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      final provider = HRProvider();
+      provider.hasLoadedApiDashboard = true;
+      provider.apiDashboardMetrics = {
+        'totalEmployees': 20,
+        'activeEmployees': 16,
+        'inactiveEmployees': 2,
+        'resignedLast30Days': 2,
+        'todayPresent': 10,
+        'checkingCount': 7,
+        'checkedOutCount': 3,
+        'todayWfh': 4,
+        'pendingLeaves': 5,
+        'onLeaveToday': 1,
+        'lateArrivals': 2,
+        'notCheckedIn': 5,
+      };
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<HRProvider>.value(
+          value: provider,
+          child: const MaterialApp(
+            home: HRDashboardView(),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // 1. Active Staff -> employees active, then Total Staff -> resets to all
+      await tester.tap(find.text('Active Staff'));
+      expect(provider.currentScreen, 'employees');
+      expect(provider.employeeStatusFilter, 'active');
+
+      await tester.tap(find.text('Total Staff'));
+      expect(provider.currentScreen, 'employees');
+      expect(provider.employeeStatusFilter, 'all');
+
+      // 2. Inactive Staff & Resigned (30d)
+      await tester.tap(find.text('Inactive Staff'));
+      expect(provider.currentScreen, 'employees');
+      expect(provider.employeeStatusFilter, 'inactive');
+
+      await tester.tap(find.text('Resigned (30d)'));
+      expect(provider.currentScreen, 'employees');
+      expect(provider.employeeStatusFilter, 'resigned');
+
+      // 3. Pending Leaves & On Leave Today
+      await tester.tap(find.text('Pending Leaves'));
+      expect(provider.currentScreen, 'leave-management');
+      expect(provider.leaveStatusFilter, 'Pending');
+
+      await tester.tap(find.text('On Leave Today'));
+      expect(provider.currentScreen, 'leave-management');
+      expect(provider.leaveStatusFilter, 'Approved');
+
+      // 4. Work From Home -> Present Today resets WFH filter
+      await tester.tap(find.text('Work From Home (WFH)'));
+      expect(provider.currentScreen, 'attendance');
+      expect(provider.attendanceStatusFilter, 'all');
+      expect(provider.attendanceWorkModeFilter, 'WFH');
+
+      await tester.tap(find.text('Present Today'));
+      expect(provider.currentScreen, 'attendance');
+      expect(provider.attendanceStatusFilter, 'Present');
+      expect(provider.attendanceWorkModeFilter, 'all');
+
+      // 5. Checking & Checked Out & Late Check-ins & Not Checked In
+      await tester.tap(find.text('Checking'));
+      expect(provider.currentScreen, 'attendance');
+      expect(provider.attendanceStatusFilter, 'Checking');
+      expect(provider.attendanceWorkModeFilter, 'all');
+
+      await tester.tap(find.text('Checked Out'));
+      expect(provider.currentScreen, 'attendance');
+      expect(provider.attendanceStatusFilter, 'Checked Out');
+
+      await tester.tap(find.text('Late Check-ins'));
+      expect(provider.currentScreen, 'attendance');
+      expect(provider.attendanceStatusFilter, 'Late');
+
+      await tester.tap(find.text('Not Checked In'));
+      expect(provider.currentScreen, 'attendance');
+      expect(provider.attendanceStatusFilter, 'Not Checked In');
+      expect(provider.attendanceWorkModeFilter, 'all');
+    });
+
+    test(
+        'Not Checked In count and filtered list exclude overlap without double-subtraction',
+        () async {
+      final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final todayStr =
+          '${nowIst.year.toString().padLeft(4, '0')}-${nowIst.month.toString().padLeft(2, '0')}-${nowIst.day.toString().padLeft(2, '0')}';
+
+      ApiService.setToken('test_jwt_not_checked_in_overlap');
+      ApiService.client = MockClient((request) async {
+        if (request.url.path == '/api/hr/employees') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [
+                {
+                  '_id': 'emp_1',
+                  'employeeId': 'EMP1001',
+                  'name': 'Krishna',
+                  'department': 'Tech',
+                  'designation': 'Developer',
+                  'status': 'ACTIVE',
+                  'workMode': 'Office',
+                  'onLeaveToday': true, // Checked in AND also has an approved/resolved leave today
+                },
+                {
+                  '_id': 'emp_2',
+                  'employeeId': 'EMP1002',
+                  'name': 'Abuk',
+                  'department': 'Telecalling',
+                  'designation': 'Caller',
+                  'status': 'ACTIVE',
+                  'workMode': 'WFH',
+                  'onLeaveToday': false,
+                },
+                {
+                  '_id': 'emp_3',
+                  'employeeId': 'EMP1003',
+                  'name': 'Priya Nair',
+                  'department': 'Tech',
+                  'designation': 'QA Engineer',
+                  'status': 'ACTIVE',
+                  'workMode': 'Office',
+                  'onLeaveToday': false,
+                },
+                {
+                  '_id': 'emp_4',
+                  'employeeId': 'EMP1004',
+                  'name': 'Rahul Verma',
+                  'department': 'Telecalling',
+                  'designation': 'Executive',
+                  'status': 'ACTIVE',
+                  'workMode': 'Office',
+                  'onLeaveToday': false,
+                },
+                {
+                  '_id': 'emp_5',
+                  'employeeId': 'EMP1005',
+                  'name': 'Sneha Kapoor',
+                  'department': 'Tech',
+                  'designation': 'Designer',
+                  'status': 'ACTIVE',
+                  'workMode': 'WFH',
+                  'onLeaveToday': false,
+                },
+                {
+                  '_id': 'emp_6',
+                  'employeeId': 'EMP1006',
+                  'name': 'Arjun Menon',
+                  'department': 'Tech',
+                  'designation': 'Support',
+                  'status': 'ACTIVE',
+                  'workMode': 'Office',
+                  'onLeaveToday': false,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/api/hr/leaves') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [
+                {
+                  '_id': 'leave_krishna',
+                  'status': 'APPROVED',
+                  'startDate': '${todayStr}T00:00:00.000Z',
+                  'endDate': '${todayStr}T23:59:59.000Z',
+                  'employee': {
+                    '_id': 'emp_1',
+                    'employeeId': 'EMP1001',
+                    'name': 'Krishna',
+                  },
+                }
+              ],
+              'pagination': {'total': 1, 'totalPages': 1, 'page': 1},
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/api/hr/attendance') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [
+                {
+                  '_id': 'att_1',
+                  'employee': {
+                    '_id': 'emp_1',
+                    'employeeId': 'EMP1001',
+                    'name': 'Krishna',
+                    'department': 'Tech',
+                  },
+                  'date': '${todayStr}T00:00:00.000Z',
+                  'checkIn': '${todayStr}T04:00:00.000Z',
+                  'status': 'PRESENT',
+                  'workMode': 'Office',
+                },
+                {
+                  '_id': 'att_2',
+                  'employee': {
+                    '_id': 'emp_2',
+                    'employeeId': 'EMP1002',
+                    'name': 'Abuk',
+                    'department': 'Telecalling',
+                  },
+                  'date': '${todayStr}T00:00:00.000Z',
+                  'checkIn': '${todayStr}T04:10:00.000Z',
+                  'status': 'PRESENT',
+                  'workMode': 'WFH',
+                },
+              ],
+              'pagination': {'total': 2, 'totalPages': 1, 'page': 1},
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/api/hr/dashboard') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'activeEmployees': 6,
+                'todayPresent': 2,
+                'onLeaveToday': 1,
+                // Simulate stale/double-subtracted backend value (6 - 1 - 2 = 3):
+                'notCheckedIn': 3,
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response('{"success": true, "data": []}', 200);
+      });
+
+      final provider = HRProvider();
+      await provider.fetchDashboardData();
+
+      // 6 active - {emp_1, emp_2} = 4 not checked in (NOT 3 from double-counting emp_1).
+      expect(provider.dashboardMetrics.notCheckedIn, 4);
+
+      provider.navigateToNotCheckedIn();
+      expect(provider.currentScreen, 'attendance');
+      expect(provider.attendanceStatusFilter, 'Not Checked In');
+      expect(provider.attendanceWorkModeFilter, 'all');
+
+      await provider.loadAttendance(page: 1);
+      expect(
+        provider.filteredAttendanceList.length,
+        provider.dashboardMetrics.notCheckedIn,
+      );
+      final notCheckedInNames =
+          provider.filteredAttendanceList.map((a) => a.employeeName).toSet();
+      expect(
+        notCheckedInNames,
+        {'Priya Nair', 'Rahul Verma', 'Sneha Kapoor', 'Arjun Menon'},
+      );
+      expect(
+        provider.filteredAttendanceList
+            .every((a) => a.status == 'Not Checked In'),
+        isTrue,
+      );
+    });
+
+    testWidgets(
+        'AttendanceView preserves dashboard card statusFilter dropdown and shows Not Checked In rows',
+        (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1440, 1000));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final nowIst = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final todayStr =
+          '${nowIst.year.toString().padLeft(4, '0')}-${nowIst.month.toString().padLeft(2, '0')}-${nowIst.day.toString().padLeft(2, '0')}';
+
+      ApiService.setToken('test_jwt_attendance_filter_sync');
+      ApiService.client = MockClient((request) async {
+        if (request.url.path == '/api/hr/employees') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [
+                {
+                  '_id': 'emp_1',
+                  'employeeId': 'EMP1001',
+                  'name': 'Krishna',
+                  'department': 'Tech',
+                  'designation': 'Developer',
+                  'status': 'ACTIVE',
+                  'workMode': 'Office',
+                  'onLeaveToday': false,
+                },
+                {
+                  '_id': 'emp_2',
+                  'employeeId': 'EMP1002',
+                  'name': 'Abuk',
+                  'department': 'Telecalling',
+                  'designation': 'Caller',
+                  'status': 'ACTIVE',
+                  'workMode': 'Office',
+                  'onLeaveToday': true,
+                },
+                {
+                  '_id': 'emp_3',
+                  'employeeId': 'EMP1003',
+                  'name': 'uma kp',
+                  'department': 'Telecalling',
+                  'designation': 'Software Engineer',
+                  'status': 'ACTIVE',
+                  'workMode': 'Office',
+                  'onLeaveToday': false,
+                },
+                {
+                  '_id': 'emp_4',
+                  'employeeId': 'EMP1004',
+                  'name': 'abc kp',
+                  'department': 'Tech',
+                  'designation': 'Software Engineer',
+                  'status': 'ACTIVE',
+                  'workMode': 'Office',
+                  'onLeaveToday': false,
+                },
+                {
+                  '_id': 'emp_5',
+                  'employeeId': 'EMP1005',
+                  'name': 'System Administrator',
+                  'department': 'Human Resources',
+                  'designation': 'HR Director',
+                  'status': 'ACTIVE',
+                  'workMode': 'Office',
+                  'onLeaveToday': false,
+                },
+                {
+                  '_id': 'emp_6',
+                  'employeeId': 'EMP1006',
+                  'name': 'Super Admin',
+                  'department': 'Management',
+                  'designation': 'Super Administrator',
+                  'status': 'ACTIVE',
+                  'workMode': 'Office',
+                  'onLeaveToday': false,
+                },
+              ],
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/api/hr/attendance') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [
+                {
+                  '_id': 'att_1',
+                  'employee': {
+                    '_id': 'emp_1',
+                    'employeeId': 'EMP1001',
+                    'name': 'Krishna',
+                    'department': 'Tech',
+                  },
+                  'date': '${todayStr}T00:00:00.000Z',
+                  'checkIn': '${todayStr}T04:00:00.000Z',
+                  'status': 'PRESENT',
+                  'workMode': 'Office',
+                },
+                {
+                  '_id': 'att_2',
+                  'employee': {
+                    '_id': 'emp_2',
+                    'employeeId': 'EMP1002',
+                    'name': 'Abuk',
+                    'department': 'Telecalling',
+                  },
+                  'date': '${todayStr}T00:00:00.000Z',
+                  'checkIn': '${todayStr}T04:10:00.000Z',
+                  'checkOut': '${todayStr}T10:00:00.000Z',
+                  'status': 'CHECKED_OUT',
+                  'workMode': 'Office',
+                },
+              ],
+              'pagination': {'total': 2, 'totalPages': 1, 'page': 1},
+            }),
+            200,
+          );
+        }
+        return http.Response('{"success": true, "data": []}', 200);
+      });
+
+      final provider = HRProvider();
+      await provider.fetchDashboardData();
+      provider.navigateToNotCheckedIn();
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<HRProvider>.value(
+          value: provider,
+          child: const MaterialApp(
+            home: Scaffold(body: AttendanceView()),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(provider.attendanceStatusFilter, 'Not Checked In');
+      expect(find.byKey(const ValueKey('attendance_status_Not Checked In')),
+          findsOneWidget);
+      expect(find.byKey(const ValueKey('attendance_work_mode_all')),
+          findsOneWidget);
+      expect(find.text('uma kp'), findsOneWidget);
+      expect(find.text('abc kp'), findsOneWidget);
+      expect(find.text('System Administrator'), findsOneWidget);
+      expect(find.text('Super Admin'), findsOneWidget);
+      expect(find.text('Krishna'), findsNothing);
+      expect(find.text('Abuk'), findsNothing);
+      expect(find.text('Showing 1 to 4 of 4 records'), findsOneWidget);
+
+      // Switching via navigateToChecking also keeps Status='Checking' synced in UI and footer
+      provider.navigateToChecking();
+      await tester.pumpAndSettle();
+      expect(provider.attendanceStatusFilter, 'Checking');
+      expect(find.byKey(const ValueKey('attendance_status_Checking')),
+          findsOneWidget);
+      expect(find.text('Krishna'), findsOneWidget);
+      expect(find.text('uma kp'), findsNothing);
+      expect(find.text('Showing 1 to 1 of 1 records'), findsOneWidget);
+
+      // Switching to Checked Out shows only checked-out row and accurate footer total
+      provider.navigateToAttendance(statusFilter: 'Checked Out');
+      await tester.pumpAndSettle();
+      expect(provider.attendanceStatusFilter, 'Checked Out');
+      expect(find.byKey(const ValueKey('attendance_status_Checked Out')),
+          findsOneWidget);
+      expect(find.text('Abuk'), findsOneWidget);
+      expect(find.text('Krishna'), findsNothing);
+      expect(find.text('Showing 1 to 1 of 1 records'), findsOneWidget);
     });
   });
 }

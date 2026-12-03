@@ -7,6 +7,7 @@ import '../models/hr_models.dart';
 import '../models/hr_document.dart';
 import '../models/birthday_item.dart';
 import '../models/department.dart';
+import '../models/attendance_request_item.dart';
 import '../core/department_helper.dart';
 import 'login_debug_logger.dart';
 
@@ -954,6 +955,36 @@ class ApiService {
       final List data = json['data'] ?? json;
       return data.map((e) => Attendance.fromJson(e)).toList();
     }
+    return [];
+  }
+
+  static Future<List<AttendanceRequestItem>> getAttendanceRequests({
+    String? status,
+    String? requestType,
+  }) async {
+    final queryParams = <String, String>{};
+    if (status != null && status.isNotEmpty && status != 'all') {
+      queryParams['status'] = status.toUpperCase();
+    }
+    if (requestType != null && requestType.isNotEmpty && requestType != 'all') {
+      queryParams['requestType'] = requestType.toUpperCase();
+    }
+
+    final baseUri = Uri.parse('$baseUrl/api/hr/attendance/requests');
+    final uri = queryParams.isEmpty
+        ? baseUri
+        : baseUri.replace(queryParameters: queryParams);
+
+    try {
+      final response = await client.get(uri, headers: _headers());
+      if (response.statusCode == 200) {
+        final json = jsonDecode(response.body);
+        final List data = json['data'] is List ? json['data'] : [];
+        return data
+            .map((e) => AttendanceRequestItem.fromJson(e as Map<String, dynamic>))
+            .toList();
+      }
+    } catch (_) {}
     return [];
   }
 
@@ -3221,6 +3252,74 @@ class ApiService {
       total: number('total', updates.length),
       totalPages: number('totalPages', 1),
     );
+  }
+
+  /// Decodes a `{ success, message, data }` response or throws with the
+  /// server's message.
+  static dynamic _dailyUpdateData(http.Response response, String fallback) {
+    dynamic decoded;
+    try {
+      decoded = jsonDecode(response.body);
+    } catch (_) {
+      throw Exception('$fallback (HTTP ${response.statusCode})');
+    }
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300 ||
+        decoded is! Map ||
+        decoded['success'] != true) {
+      final message = decoded is Map ? decoded['message']?.toString() : null;
+      throw Exception(message ?? '$fallback (HTTP ${response.statusCode})');
+    }
+    return decoded['data'];
+  }
+
+  /// Sets the review status of a staff daily update.
+  /// `PATCH /api/hr/daily-updates/:id/review` with `{ "status": "REVIEWED" }`.
+  static Future<String> setDailyUpdateReviewStatus(
+      String id, String status) async {
+    final response = await client.patch(
+      Uri.parse('$baseUrl/api/hr/daily-updates/${Uri.encodeComponent(id)}/review'),
+      headers: _headers(),
+      body: jsonEncode({'status': status}),
+    );
+    final data =
+        _dailyUpdateData(response, 'Failed to update review status');
+    return (data is Map ? data['reviewStatus']?.toString() : null) ?? status;
+  }
+
+  /// HR comment on a staff daily update (the backend also marks it REVIEWED).
+  /// `POST /api/hr/daily-updates/:id/comments` with `{ "text", "parentId"? }`.
+  static Future<DailyUpdateComment> addDailyUpdateComment(String id, String text,
+      {String? parentId}) async {
+    final response = await client.post(
+      Uri.parse(
+          '$baseUrl/api/hr/daily-updates/${Uri.encodeComponent(id)}/comments'),
+      headers: _headers(),
+      body: jsonEncode({
+        'text': text.trim(),
+        if (parentId != null && parentId.isNotEmpty) 'parentId': parentId,
+      }),
+    );
+    final data = _dailyUpdateData(response, 'Failed to save comment');
+    if (data is! Map) throw Exception('Failed to save comment');
+    return DailyUpdateComment.fromJson(Map<String, dynamic>.from(data));
+  }
+
+  /// HR comments and staff replies on one daily update.
+  /// `GET /api/hr/daily-updates/:id/comments`.
+  static Future<List<DailyUpdateComment>> getDailyUpdateComments(
+      String id) async {
+    final response = await client.get(
+      Uri.parse(
+          '$baseUrl/api/hr/daily-updates/${Uri.encodeComponent(id)}/comments'),
+      headers: _headers(),
+    );
+    final data = _dailyUpdateData(response, 'Failed to load comments');
+    if (data is! List) return const [];
+    return data
+        .whereType<Map>()
+        .map((e) => DailyUpdateComment.fromJson(Map<String, dynamic>.from(e)))
+        .toList();
   }
 
   /// Fetches the persisted HR feedback conversation, including redacted deletion tombstones.

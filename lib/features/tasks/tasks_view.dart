@@ -21,8 +21,8 @@ class _TasksViewState extends State<TasksView> {
   bool _isSelectionMode = false;
   final Set<String> _selectedUpdateIds = <String>{};
 
-  // Local statuses for review action mock/feedback if not in backend model
-  final Map<String, String> _customStatuses = {};
+  // Update ids with a review request in flight (disables the button).
+  final Set<String> _reviewingIds = <String>{};
 
   @override
   void initState() {
@@ -108,16 +108,25 @@ class _TasksViewState extends State<TasksView> {
     }
   }
 
-  String _getTaskStatus(DailyUpdate task) {
-    if (_customStatuses.containsKey(task.id)) {
-      return _customStatuses[task.id]!;
-    }
-    final name = task.employeeName.toLowerCase();
-    if (name.contains('hashim')) return 'Under Review';
-    if (name.contains('rahul')) return 'Reviewed';
-    if (name.contains('vishnu')) return 'Pending Review';
-    if (name.contains('shibu')) return 'Approved';
-    return 'Under Review';
+  // Review status comes from the backend (reviewStatus), so the staff app
+  // shows exactly what HR set here.
+  String _getTaskStatus(DailyUpdate task) =>
+      task.isReviewed ? 'Reviewed' : 'Pending Review';
+
+  Future<void> _markReviewed(DailyUpdate task) async {
+    if (task.isReviewed || _reviewingIds.contains(task.id)) return;
+    setState(() => _reviewingIds.add(task.id));
+    final error =
+        await context.read<HRProvider>().markDailyUpdateReviewed(task.id);
+    if (!mounted) return;
+    setState(() => _reviewingIds.remove(task.id));
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text(error == null
+          ? 'Marked ${task.employeeName}\'s update as Reviewed.'
+          : 'Could not mark as reviewed: $error'),
+      backgroundColor:
+          error == null ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
+    ));
   }
 
   Future<void> _confirmClearSelected(
@@ -412,90 +421,19 @@ class _TasksViewState extends State<TasksView> {
     );
   }
 
-  void _showCommentDialog(DailyUpdate task) {
-    final commentCtrl = TextEditingController();
-    showDialog(
+  Future<void> _showCommentDialog(DailyUpdate task) async {
+    final saved = await showDialog<bool>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
-        title: Text(
-          'Add Review Note: ${task.employeeName}',
-          style: const TextStyle(
-            fontFamily: 'Plus Jakarta Sans',
-            fontSize: 16,
-            fontWeight: FontWeight.w700,
-            color: Color(0xFF0F172A),
-          ),
-        ),
-        content: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              task.title.isNotEmpty ? task.title : 'Task Update',
-              style: const TextStyle(
-                fontFamily: 'Plus Jakarta Sans',
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF475569),
-              ),
-            ),
-            const SizedBox(height: 12),
-            TextField(
-              controller: commentCtrl,
-              maxLines: 3,
-              style: const TextStyle(
-                fontFamily: 'Plus Jakarta Sans',
-                fontSize: 13,
-              ),
-              decoration: InputDecoration(
-                hintText: 'Enter feedback or comment for this work update...',
-                hintStyle: const TextStyle(
-                  fontFamily: 'Plus Jakarta Sans',
-                  fontSize: 13,
-                  color: Color(0xFF94A3B8),
-                ),
-                filled: true,
-                fillColor: const Color(0xFFF8FAFC),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                ),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.of(ctx).pop(),
-            child: const Text('Cancel'),
-          ),
-          ElevatedButton(
-            style: ElevatedButton.styleFrom(
-              backgroundColor: const Color(0xFF0F172A),
-              foregroundColor: Colors.white,
-              shape: RoundedRectangleBorder(
-                borderRadius: BorderRadius.circular(10),
-              ),
-            ),
-            onPressed: () {
-              Navigator.of(ctx).pop();
-              ScaffoldMessenger.of(context).showSnackBar(
-                const SnackBar(
-                  content: Text('Review comment saved successfully.'),
-                  backgroundColor: Color(0xFF16A34A),
-                ),
-              );
-            },
-            child: const Text('Submit Note'),
-          ),
-        ],
-      ),
+      builder: (_) => _DailyUpdateCommentDialog(task: task),
     );
+    if (saved == true && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Comment sent to the staff member.'),
+          backgroundColor: Color(0xFF16A34A),
+        ),
+      );
+    }
   }
 
   @override
@@ -1052,7 +990,8 @@ class _TasksViewState extends State<TasksView> {
 
     final isApproved = status.toLowerCase() == 'approved';
     final isReviewed = status.toLowerCase() == 'reviewed';
-    final isUnderReview = status.toLowerCase() == 'under review';
+    final isUnderReview = status.toLowerCase() == 'under review' ||
+        status.toLowerCase() == 'pending review';
 
     Color statusBg;
     Color statusTextColor;
@@ -1312,18 +1251,10 @@ class _TasksViewState extends State<TasksView> {
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       InkWell(
-                        onTap: () {
-                          setState(() {
-                            _customStatuses[task.id] = 'Reviewed';
-                          });
-                          ScaffoldMessenger.of(context).showSnackBar(
-                            SnackBar(
-                              content: Text(
-                                  'Marked ${task.employeeName}\'s update as Reviewed.'),
-                              backgroundColor: const Color(0xFF16A34A),
-                            ),
-                          );
-                        },
+                        key: Key('mark_reviewed_${task.id}'),
+                        onTap: isReviewed || _reviewingIds.contains(task.id)
+                            ? null
+                            : () => _markReviewed(task),
                         borderRadius: BorderRadius.circular(10),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -1335,8 +1266,10 @@ class _TasksViewState extends State<TasksView> {
                           ),
                           child: Text(
                             isReviewed || isApproved
-                                ? 'Archived'
-                                : 'Mark Reviewed',
+                                ? 'Reviewed ✓'
+                                : _reviewingIds.contains(task.id)
+                                    ? 'Saving…'
+                                    : 'Mark Reviewed',
                             style: const TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
                               fontSize: 12,
@@ -1368,6 +1301,7 @@ class _TasksViewState extends State<TasksView> {
                       ),
                       const SizedBox(width: 8),
                       InkWell(
+                        key: Key('comment_${task.id}'),
                         onTap: () => _showCommentDialog(task),
                         borderRadius: BorderRadius.circular(10),
                         child: Container(
@@ -1378,9 +1312,11 @@ class _TasksViewState extends State<TasksView> {
                             borderRadius: BorderRadius.circular(10),
                             border: Border.all(color: const Color(0xFFE2E8F0)),
                           ),
-                          child: const Text(
-                            'Comment',
-                            style: TextStyle(
+                          child: Text(
+                            task.commentCount > 0
+                                ? 'Comment (${task.commentCount})'
+                                : 'Comment',
+                            style: const TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
@@ -1889,6 +1825,237 @@ class _TasksViewState extends State<TasksView> {
               ),
             ],
           ),
+        ),
+      ],
+    );
+  }
+}
+
+/// HR comment dialog for a staff daily update: shows the existing thread
+/// (HR comments + staff replies) and saves a new comment to the backend.
+/// Pops `true` when a comment was saved.
+class _DailyUpdateCommentDialog extends StatefulWidget {
+  const _DailyUpdateCommentDialog({required this.task});
+  final DailyUpdate task;
+
+  @override
+  State<_DailyUpdateCommentDialog> createState() =>
+      _DailyUpdateCommentDialogState();
+}
+
+class _DailyUpdateCommentDialogState extends State<_DailyUpdateCommentDialog> {
+  final _controller = TextEditingController();
+  List<DailyUpdateComment> _comments = const [];
+  bool _loading = true;
+  bool _saving = false;
+  String? _error;
+
+  static const _font = 'Plus Jakarta Sans';
+
+  @override
+  void initState() {
+    super.initState();
+    _loadThread();
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  Future<void> _loadThread() async {
+    try {
+      final list = await context
+          .read<HRProvider>()
+          .loadDailyUpdateComments(widget.task.id);
+      if (mounted) setState(() => _comments = list);
+    } catch (e) {
+      if (mounted) {
+        setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
+      }
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  Future<void> _submit() async {
+    final text = _controller.text.trim();
+    if (text.isEmpty) {
+      setState(() => _error = 'Please type a comment first.');
+      return;
+    }
+    setState(() {
+      _saving = true;
+      _error = null;
+    });
+    final error = await context
+        .read<HRProvider>()
+        .commentOnDailyUpdate(widget.task.id, text);
+    if (!mounted) return;
+    if (error == null) {
+      Navigator.of(context).pop(true);
+    } else {
+      setState(() {
+        _saving = false;
+        _error = error;
+      });
+    }
+  }
+
+  String _time(DateTime? t) {
+    if (t == null) return '';
+    final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
+    final m = t.minute.toString().padLeft(2, '0');
+    return '$h:$m ${t.hour < 12 ? 'AM' : 'PM'}';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final task = widget.task;
+    return AlertDialog(
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      title: Text(
+        'Add Review Note: ${task.employeeName}',
+        style: const TextStyle(
+          fontFamily: _font,
+          fontSize: 16,
+          fontWeight: FontWeight.w700,
+          color: Color(0xFF0F172A),
+        ),
+      ),
+      content: SizedBox(
+        width: 460,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              task.title.isNotEmpty ? task.title : 'Task Update',
+              style: const TextStyle(
+                fontFamily: _font,
+                fontSize: 13,
+                fontWeight: FontWeight.w600,
+                color: Color(0xFF475569),
+              ),
+            ),
+            const SizedBox(height: 12),
+            if (_loading)
+              const Padding(
+                padding: EdgeInsets.symmetric(vertical: 8),
+                child: LinearProgressIndicator(minHeight: 2),
+              )
+            else if (_comments.isNotEmpty)
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxHeight: 220),
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final c in _comments)
+                      Container(
+                        margin: EdgeInsets.only(
+                            bottom: 8, left: c.parentId != null ? 20 : 0),
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 10, vertical: 8),
+                        decoration: BoxDecoration(
+                          color: c.isFromHR
+                              ? const Color(0xFFEFF6FF)
+                              : const Color(0xFFF8FAFC),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: const Color(0xFFE2E8F0)),
+                        ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              '${c.isFromHR ? (c.authorName.isNotEmpty ? c.authorName : 'HR') : '${c.authorName.isNotEmpty ? c.authorName : 'Staff'} (staff reply)'} · ${_time(c.createdAt)}${c.isEdited ? ' · edited' : ''}',
+                              style: const TextStyle(
+                                fontFamily: _font,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w600,
+                                color: Color(0xFF64748B),
+                              ),
+                            ),
+                            const SizedBox(height: 3),
+                            Text(
+                              c.text,
+                              style: const TextStyle(
+                                fontFamily: _font,
+                                fontSize: 13,
+                                color: Color(0xFF0F172A),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            if (!_loading && _comments.isNotEmpty) const SizedBox(height: 4),
+            TextField(
+              key: const Key('hr_comment_input'),
+              controller: _controller,
+              enabled: !_saving,
+              maxLines: 3,
+              maxLength: 2000,
+              style: const TextStyle(fontFamily: _font, fontSize: 13),
+              decoration: InputDecoration(
+                hintText: 'Enter feedback or comment for this work update...',
+                hintStyle: const TextStyle(
+                  fontFamily: _font,
+                  fontSize: 13,
+                  color: Color(0xFF94A3B8),
+                ),
+                counterText: '',
+                filled: true,
+                fillColor: const Color(0xFFF8FAFC),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(12),
+                  borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                ),
+              ),
+            ),
+            if (_error != null) ...[
+              const SizedBox(height: 8),
+              Text(
+                _error!,
+                style: const TextStyle(
+                  fontFamily: _font,
+                  fontSize: 12,
+                  color: Color(0xFFDC2626),
+                ),
+              ),
+            ],
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          child: const Text('Cancel'),
+        ),
+        ElevatedButton(
+          key: const Key('hr_comment_submit'),
+          style: ElevatedButton.styleFrom(
+            backgroundColor: const Color(0xFF0F172A),
+            foregroundColor: Colors.white,
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(10),
+            ),
+          ),
+          onPressed: _saving ? null : _submit,
+          child: _saving
+              ? const SizedBox(
+                  width: 16,
+                  height: 16,
+                  child: CircularProgressIndicator(
+                      strokeWidth: 2, color: Colors.white),
+                )
+              : const Text('Submit Note'),
         ),
       ],
     );

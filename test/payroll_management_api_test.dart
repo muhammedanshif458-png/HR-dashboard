@@ -77,6 +77,56 @@ void main() {
     expect(record.netPayoutAmount, 48863.64);
   });
 
+  test('EmployeePayrollRecord prioritizes standardWorkingDays over joining-date-clamped workingDays', () {
+    final techRecord = EmployeePayrollRecord.fromJson({
+      'employee': {
+        'id': 'emp_tech_join',
+        'employeeId': 'EMP-T1',
+        'name': 'Late Joiner Tech',
+        'department': 'Tech',
+        'salary': 44000,
+      },
+      'year': 2026,
+      'month': 10,
+      'calendarDays': 31,
+      'scheduledWorkingDays': 2,
+      'workingDays': 2,
+      'standardWorkingDays': 22,
+      'eligibleWorkingDays': 2,
+      'payableDays': 2.0,
+      'monthlyBaseSalary': 44000,
+      'dailySalary': 2000.0,
+    });
+
+    final teleRecord = EmployeePayrollRecord.fromJson({
+      'employee': {
+        'id': 'emp_tele_join',
+        'employeeId': 'EMP-C1',
+        'name': 'Late Joiner Tele',
+        'department': 'Telecalling',
+        'salary': 50000,
+      },
+      'year': 2026,
+      'month': 11,
+      'calendarDays': 30,
+      'scheduledWorkingDays': 4,
+      'workingDays': 4,
+      'standardWorkingDays': 25,
+      'eligibleWorkingDays': 4,
+      'payableDays': 3.0,
+      'monthlyBaseSalary': 50000,
+      'dailySalary': 2000.0,
+    });
+
+    expect(techRecord.workingDays, 2);
+    expect(techRecord.standardWorkingDays, 22);
+    expect(techRecord.dailyRate, 2000.0);
+
+    expect(teleRecord.workingDays, 4);
+    expect(teleRecord.standardWorkingDays, 25);
+    expect(teleRecord.dailyRate, 2000.0);
+  });
+
   // ─── 1. ApiService.getPayrollSummary ───────────────────────────────────────
   group('ApiService.getPayrollSummary', () {
     test('calls GET /api/hr/payroll/summary with auth, month, year, department',
@@ -508,6 +558,35 @@ void main() {
       // Critical check: filteredPayrollRecords returns empty list upon error, NOT mock records!
       expect(provider.filteredPayrollRecords, isEmpty);
       expect(provider.effectivePayrollSummary.totalPayrollExpenditure, 0.0);
+    });
+
+    test('Frontend Fallback Safety: suppresses mock calculation when ApiService has token', () async {
+      final provider = HRProvider();
+      provider.setTestModeSeededForTesting(true);
+      ApiService.setToken('test_live_token');
+
+      // Before loading or upon failure in live mode, mock data must NEVER replace live data
+      expect(provider.hasLoadedApiPayroll, false);
+      expect(provider.filteredPayrollRecords, isEmpty);
+      expect(provider.effectivePayrollSummary.totalPayrollExpenditure, 0.0);
+    });
+
+    test('Frontend Fallback Safety: blocks draft creation, finalization, and approval when payrollError is present', () async {
+      final provider = HRProvider();
+      provider.payrollError = 'Server database connection failed';
+
+      expect(provider.canManagePayrollBatches, false);
+
+      await provider.createOrRefreshDraftBatch();
+      expect(provider.draftBatchError, contains('Server database connection failed'));
+
+      final finalized = await provider.finalizeBatch('batch_test');
+      expect(finalized, false);
+      expect(provider.draftBatchError, contains('Server database connection failed'));
+
+      final paid = await provider.markBatchPaid('batch_test');
+      expect(paid, false);
+      expect(provider.draftBatchError, contains('Server database connection failed'));
     });
 
     test('filter changes reset current page to 1 and reload data', () async {

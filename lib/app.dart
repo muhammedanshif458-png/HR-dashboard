@@ -14,6 +14,7 @@ import 'features/staff/staff_portal_view.dart';
 import 'features/chat/chat_view.dart';
 import 'features/chat/department_chat_view.dart';
 import 'features/payroll/payroll_view.dart';
+import 'features/notifications/notifications_view.dart';
 import 'core/theme.dart';
 
 import 'widgets/sidebar.dart';
@@ -24,7 +25,7 @@ class HRApp extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'LY SOFTWARE — HR Management Portal',
+      title: 'LY HR Dashboard',
       debugShowCheckedModeBanner: false,
       theme: AppTheme.lightTheme,
       home: const MainRouter(),
@@ -70,6 +71,9 @@ class MainRouter extends StatelessWidget {
         break;
       case 'payroll':
         content = const PayrollView();
+        break;
+      case 'notifications':
+        content = const NotificationsView();
         break;
       case 'staff-profile':
         content = const StaffProfileView();

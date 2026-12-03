@@ -30,18 +30,67 @@ class DepartmentHelper {
   /// Normalize department name to a stable comparison key
   static String normalize(String dept) {
     final clean = dept.trim().toLowerCase();
-    if (clean == 'all') return 'all';
+    if (clean.isEmpty || clean == 'all') return clean;
     if (clean == 'tech' ||
         clean.contains('tech') ||
-        clean.contains('engineering')) {
+        clean.contains('engineering') ||
+        clean.contains('software') ||
+        clean.contains('developer') ||
+        clean.contains('development') ||
+        clean == 'it' ||
+        clean.contains('information technology')) {
       return 'tech';
     }
     if (clean == 'telecalling' ||
         clean.contains('tele') ||
+        clean.contains('caller') ||
+        clean.contains('calling') ||
         clean.contains('client')) {
       return 'telecalling';
     }
     return clean;
+  }
+
+  /// Check if a department refers to Tech
+  static bool isTech(String? dept) {
+    if (dept == null) return false;
+    final clean = dept.trim().toLowerCase();
+    if (clean.isEmpty) return false;
+    return normalize(clean) == 'tech';
+  }
+
+  /// Check if a department refers to Telecalling
+  static bool isTelecalling(String? dept) {
+    if (dept == null) return false;
+    final clean = dept.trim().toLowerCase();
+    if (clean.isEmpty) return false;
+    return normalize(clean) == 'telecalling';
+  }
+
+  /// Calculate standard working days for a department given a year and month.
+  /// Tech: Monday–Friday working days (Sat & Sun off).
+  /// Telecalling and default: Monday–Saturday working days (Sun off).
+  static int getStandardWorkingDays({
+    required String? department,
+    required int year,
+    required int month,
+  }) {
+    final daysInMonth = DateTime(year, month + 1, 0).day;
+    final techSchedule = isTech(department);
+    int workingDays = 0;
+    for (int day = 1; day <= daysInMonth; day++) {
+      final dt = DateTime(year, month, day);
+      if (techSchedule) {
+        if (dt.weekday >= DateTime.monday && dt.weekday <= DateTime.friday) {
+          workingDays++;
+        }
+      } else {
+        if (dt.weekday >= DateTime.monday && dt.weekday <= DateTime.saturday) {
+          workingDays++;
+        }
+      }
+    }
+    return workingDays;
   }
 
   /// Check if two department strings refer to the same department
