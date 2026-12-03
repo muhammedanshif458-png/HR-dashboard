@@ -3223,6 +3223,36 @@ class ApiService {
     );
   }
 
+  /// Fetches the persisted HR feedback conversation, including redacted deletion tombstones.
+  static Future<List<Map<String, dynamic>>> getDailyUpdateFeedbackComments(
+      String updateId) async {
+    final uri = Uri.parse('$baseUrl/api/hr/daily-updates/$updateId/comments');
+    final response = await client.get(uri, headers: _headers());
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(response.body);
+    } catch (_) {
+      throw const FormatException('Invalid feedback response from server.');
+    }
+    if (decoded is! Map<String, dynamic>) {
+      throw const FormatException('Feedback response is malformed.');
+    }
+    if (response.statusCode < 200 ||
+        response.statusCode >= 300 ||
+        decoded['success'] != true) {
+      throw Exception(decoded['message']?.toString() ??
+          'Failed to load work update feedback.');
+    }
+    final data = decoded['data'];
+    if (data is! List) {
+      throw const FormatException('Feedback conversation is malformed.');
+    }
+    return data
+        .whereType<Map>()
+        .map((item) => Map<String, dynamic>.from(item))
+        .toList();
+  }
+
   /// Bulk deletes selected staff daily work updates permanently.
   /// Sends `DELETE /api/hr/daily-updates` with `{ "ids": [...] }`.
   static Future<int> bulkDeleteDailyUpdates(List<String> ids) async {

@@ -2,6 +2,7 @@ import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../providers/hr_provider.dart';
+import '../../services/api_service.dart';
 import '../../models/hr_models.dart';
 import '../../core/department_helper.dart';
 import '../../widgets/header.dart';
@@ -337,6 +338,78 @@ class _TasksViewState extends State<TasksView> {
         );
       }
     }
+  }
+
+  Future<void> _showFeedbackConversation(DailyUpdate task) async {
+    var commentsFuture = ApiService.getDailyUpdateFeedbackComments(task.id);
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: Text('Feedback · ${task.employeeName}'),
+          content: SizedBox(
+            width: 520,
+            height: 420,
+            child: FutureBuilder<List<Map<String, dynamic>>>(
+              future: commentsFuture,
+              builder: (context, snapshot) {
+                if (snapshot.connectionState != ConnectionState.done) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                if (snapshot.hasError) {
+                  return Center(
+                    child: Text('Could not load feedback: ${snapshot.error}'),
+                  );
+                }
+                final comments = snapshot.data ?? const [];
+                if (comments.isEmpty) {
+                  return const Center(child: Text('No feedback yet.'));
+                }
+                return ListView.separated(
+                  itemCount: comments.length,
+                  separatorBuilder: (_, __) => const Divider(height: 1),
+                  itemBuilder: (context, index) {
+                    final comment = comments[index];
+                    final deleted = comment['isDeleted'] == true;
+                    final role = comment['authorRole']?.toString() ?? '';
+                    final name = comment['authorName']?.toString();
+                    final createdAt = comment['createdAt']?.toString() ?? '';
+                    return ListTile(
+                      contentPadding: EdgeInsets.zero,
+                      title: Text(
+                          '${name?.isNotEmpty == true ? name : role} · $role'),
+                      subtitle: Text(
+                          deleted
+                              ? 'This message was deleted'
+                              : comment['text']?.toString() ?? '',
+                          style: TextStyle(
+                              fontStyle: deleted
+                                  ? FontStyle.italic
+                                  : FontStyle.normal)),
+                      trailing: createdAt.isEmpty
+                          ? null
+                          : Text(createdAt,
+                              style: const TextStyle(fontSize: 10)),
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+          actions: [
+            TextButton(
+                onPressed: () => setDialogState(() {
+                      commentsFuture =
+                          ApiService.getDailyUpdateFeedbackComments(task.id);
+                    }),
+                child: const Text('Refresh')),
+            TextButton(
+                onPressed: () => Navigator.of(dialogContext).pop(),
+                child: const Text('Close')),
+          ],
+        ),
+      ),
+    );
   }
 
   void _showCommentDialog(DailyUpdate task) {
@@ -1271,6 +1344,26 @@ class _TasksViewState extends State<TasksView> {
                               color: Color(0xFF334155),
                             ),
                           ),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      InkWell(
+                        onTap: () => _showFeedbackConversation(task),
+                        borderRadius: BorderRadius.circular(10),
+                        child: Container(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 14, vertical: 6.5),
+                          decoration: BoxDecoration(
+                              color: const Color(0xFFF8FAFC),
+                              borderRadius: BorderRadius.circular(10),
+                              border:
+                                  Border.all(color: const Color(0xFFE2E8F0))),
+                          child: const Text('Conversation',
+                              style: TextStyle(
+                                  fontFamily: 'Plus Jakarta Sans',
+                                  fontSize: 12,
+                                  fontWeight: FontWeight.w600,
+                                  color: Color(0xFF334155))),
                         ),
                       ),
                       const SizedBox(width: 8),
