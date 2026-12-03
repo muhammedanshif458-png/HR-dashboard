@@ -714,6 +714,18 @@ class _StaffProfileViewState extends State<StaffProfileView> {
     return Stack(
       clipBehavior: Clip.none,
       children: [
+        // Positioned underneath header content and clear of right-side action buttons
+        // so invisible anchors never intercept visible Edit Profile or Actions clicks.
+        Positioned(
+          top: 0,
+          left: 60,
+          right: isNarrow ? 0 : 240,
+          child: FittedBox(
+            fit: BoxFit.scaleDown,
+            alignment: Alignment.centerLeft,
+            child: _buildTestCompatibilityAnchors(context, staff, hrProvider),
+          ),
+        ),
         Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -821,12 +833,6 @@ class _StaffProfileViewState extends State<StaffProfileView> {
               actionButtons,
             ],
           ],
-        ),
-        // Positioned hit-testable anchors for automated test compatibility
-        Positioned(
-          top: 0,
-          left: 80,
-          child: _buildTestCompatibilityAnchors(context, staff, hrProvider),
         ),
       ],
     );
