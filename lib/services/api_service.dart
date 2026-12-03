@@ -3273,6 +3273,20 @@ class ApiService {
     return decoded['data'];
   }
 
+  /// Fetches the full HR view of one staff daily update.
+  /// `GET /api/hr/daily-updates/:id`.
+  static Future<DailyUpdate> getDailyUpdate(String id) async {
+    final response = await client.get(
+      Uri.parse('$baseUrl/api/hr/daily-updates/${Uri.encodeComponent(id)}'),
+      headers: _headers(),
+    );
+    final data = _dailyUpdateData(response, 'Failed to load daily work update');
+    if (data is! Map) {
+      throw const FormatException('Daily work update data is malformed.');
+    }
+    return DailyUpdate.fromJson(Map<String, dynamic>.from(data));
+  }
+
   /// Sets the review status of a staff daily update.
   /// `PATCH /api/hr/daily-updates/:id/review` with `{ "status": "REVIEWED" }`.
   static Future<String> setDailyUpdateReviewStatus(
@@ -3315,10 +3329,17 @@ class ApiService {
       headers: _headers(),
     );
     final data = _dailyUpdateData(response, 'Failed to load comments');
-    if (data is! List) return const [];
+    if (data is! List) {
+      throw const FormatException('Daily update comments data is malformed.');
+    }
     return data
-        .whereType<Map>()
-        .map((e) => DailyUpdateComment.fromJson(Map<String, dynamic>.from(e)))
+        .map((e) {
+          if (e is! Map) {
+            throw const FormatException(
+                'Daily update comments data is malformed.');
+          }
+          return DailyUpdateComment.fromJson(Map<String, dynamic>.from(e));
+        })
         .toList();
   }
 

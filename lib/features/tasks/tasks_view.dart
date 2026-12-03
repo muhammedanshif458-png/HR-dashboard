@@ -113,17 +113,19 @@ class _TasksViewState extends State<TasksView> {
   String _getTaskStatus(DailyUpdate task) =>
       task.isReviewed ? 'Reviewed' : 'Pending Review';
 
-  Future<void> _markReviewed(DailyUpdate task) async {
-    if (task.isReviewed || _reviewingIds.contains(task.id)) return;
+  Future<void> _setReviewStatus(DailyUpdate task,
+      {required bool reviewed}) async {
+    if (task.isReviewed == reviewed || _reviewingIds.contains(task.id)) return;
     setState(() => _reviewingIds.add(task.id));
-    final error =
-        await context.read<HRProvider>().markDailyUpdateReviewed(task.id);
+    final error = await context
+        .read<HRProvider>()
+        .markDailyUpdateReviewed(task.id, reviewed: reviewed);
     if (!mounted) return;
     setState(() => _reviewingIds.remove(task.id));
     ScaffoldMessenger.of(context).showSnackBar(SnackBar(
       content: Text(error == null
-          ? 'Marked ${task.employeeName}\'s update as Reviewed.'
-          : 'Could not mark as reviewed: $error'),
+          ? 'Marked ${task.employeeName}\'s update as ${reviewed ? 'Reviewed' : 'Pending'}.'
+          : 'Could not update review status: $error'),
       backgroundColor:
           error == null ? const Color(0xFF16A34A) : const Color(0xFFDC2626),
     ));
@@ -422,9 +424,13 @@ class _TasksViewState extends State<TasksView> {
   }
 
   Future<void> _showCommentDialog(DailyUpdate task) async {
+    final hrProvider = context.read<HRProvider>();
     final saved = await showDialog<bool>(
       context: context,
-      builder: (_) => _DailyUpdateCommentDialog(task: task),
+      builder: (_) => ChangeNotifierProvider<HRProvider>.value(
+        value: hrProvider,
+        child: _DailyUpdateCommentDialog(task: task),
+      ),
     );
     if (saved == true && mounted) {
       ScaffoldMessenger.of(context).showSnackBar(
@@ -1252,9 +1258,10 @@ class _TasksViewState extends State<TasksView> {
                     children: [
                       InkWell(
                         key: Key('mark_reviewed_${task.id}'),
-                        onTap: isReviewed || _reviewingIds.contains(task.id)
+                        onTap: _reviewingIds.contains(task.id)
                             ? null
-                            : () => _markReviewed(task),
+                            : () => _setReviewStatus(task,
+                                reviewed: !task.isReviewed),
                         borderRadius: BorderRadius.circular(10),
                         child: Container(
                           padding: const EdgeInsets.symmetric(
@@ -1265,10 +1272,10 @@ class _TasksViewState extends State<TasksView> {
                             border: Border.all(color: const Color(0xFFE2E8F0)),
                           ),
                           child: Text(
-                            isReviewed || isApproved
-                                ? 'Reviewed ✓'
-                                : _reviewingIds.contains(task.id)
-                                    ? 'Saving…'
+                            _reviewingIds.contains(task.id)
+                                ? 'Saving…'
+                                : isReviewed
+                                    ? 'Mark Pending'
                                     : 'Mark Reviewed',
                             style: const TextStyle(
                               fontFamily: 'Plus Jakarta Sans',
@@ -1846,6 +1853,8 @@ class _DailyUpdateCommentDialog extends StatefulWidget {
 class _DailyUpdateCommentDialogState extends State<_DailyUpdateCommentDialog> {
   final _controller = TextEditingController();
   List<DailyUpdateComment> _comments = const [];
+  DailyUpdate? _detail;
+  DailyUpdateComment? _replyTo;
   bool _loading = true;
   bool _saving = false;
   String? _error;
@@ -1865,11 +1874,22 @@ class _DailyUpdateCommentDialogState extends State<_DailyUpdateCommentDialog> {
   }
 
   Future<void> _loadThread() async {
+    if (mounted) {
+      setState(() {
+        _loading = true;
+        _error = null;
+      });
+    }
     try {
-      final list = await context
-          .read<HRProvider>()
-          .loadDailyUpdateComments(widget.task.id);
-      if (mounted) setState(() => _comments = list);
+      final provider = context.read<HRProvider>();
+      final detail = await provider.loadDailyUpdateDetail(widget.task.id);
+      final comments = await provider.loadDailyUpdateComments(widget.task.id);
+      if (mounted) {
+        setState(() {
+          _detail = detail;
+          _comments = comments;
+        });
+      }
     } catch (e) {
       if (mounted) {
         setState(() => _error = e.toString().replaceFirst('Exception: ', ''));
@@ -1891,10 +1911,13 @@ class _DailyUpdateCommentDialogState extends State<_DailyUpdateCommentDialog> {
     });
     final error = await context
         .read<HRProvider>()
-        .commentOnDailyUpdate(widget.task.id, text);
+        .commentOnDailyUpdate(widget.task.id, text, parentId: _replyTo?.id);
     if (!mounted) return;
     if (error == null) {
-      Navigator.of(context).pop(true);
+      _controller.clear();
+      setState(() => _replyTo = null);
+      await _loadThread();
+      if (mounted) setState(() => _saving = false);
     } else {
       setState(() {
         _saving = false;
@@ -1903,20 +1926,20 @@ class _DailyUpdateCommentDialogState extends State<_DailyUpdateCommentDialog> {
     }
   }
 
-  String _time(DateTime? t) {
-    if (t == null) return '';
+  String _timestamp(DateTime? t) {
+    if (t == null) return 'Timestamp unavailable';
     final h = t.hour % 12 == 0 ? 12 : t.hour % 12;
     final m = t.minute.toString().padLeft(2, '0');
-    return '$h:$m ${t.hour < 12 ? 'AM' : 'PM'}';
+    return '${t.year}-${t.month.toString().padLeft(2, '0')}-${t.day.toString().padLeft(2, '0')} $h:$m ${t.hour < 12 ? 'AM' : 'PM'}';
   }
 
   @override
   Widget build(BuildContext context) {
-    final task = widget.task;
+    final task = _detail ?? widget.task;
     return AlertDialog(
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
       title: Text(
-        'Add Review Note: ${task.employeeName}',
+        'Daily Update Conversation: ${task.employeeName}',
         style: const TextStyle(
           fontFamily: _font,
           fontSize: 16,
@@ -1926,116 +1949,176 @@ class _DailyUpdateCommentDialogState extends State<_DailyUpdateCommentDialog> {
       ),
       content: SizedBox(
         width: 460,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text(
-              task.title.isNotEmpty ? task.title : 'Task Update',
-              style: const TextStyle(
-                fontFamily: _font,
-                fontSize: 13,
-                fontWeight: FontWeight.w600,
-                color: Color(0xFF475569),
-              ),
-            ),
-            const SizedBox(height: 12),
-            if (_loading)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 8),
-                child: LinearProgressIndicator(minHeight: 2),
-              )
-            else if (_comments.isNotEmpty)
-              ConstrainedBox(
-                constraints: const BoxConstraints(maxHeight: 220),
-                child: ListView(
-                  shrinkWrap: true,
-                  children: [
-                    for (final c in _comments)
-                      Container(
-                        margin: EdgeInsets.only(
-                            bottom: 8, left: c.parentId != null ? 20 : 0),
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 10, vertical: 8),
-                        decoration: BoxDecoration(
-                          color: c.isFromHR
-                              ? const Color(0xFFEFF6FF)
-                              : const Color(0xFFF8FAFC),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: const Color(0xFFE2E8F0)),
-                        ),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              '${c.isFromHR ? (c.authorName.isNotEmpty ? c.authorName : 'HR') : '${c.authorName.isNotEmpty ? c.authorName : 'Staff'} (staff reply)'} · ${_time(c.createdAt)}${c.isEdited ? ' · edited' : ''}',
-                              style: const TextStyle(
-                                fontFamily: _font,
-                                fontSize: 11,
-                                fontWeight: FontWeight.w600,
-                                color: Color(0xFF64748B),
-                              ),
-                            ),
-                            const SizedBox(height: 3),
-                            Text(
-                              c.text,
-                              style: const TextStyle(
-                                fontFamily: _font,
-                                fontSize: 13,
-                                color: Color(0xFF0F172A),
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            if (!_loading && _comments.isNotEmpty) const SizedBox(height: 4),
-            TextField(
-              key: const Key('hr_comment_input'),
-              controller: _controller,
-              enabled: !_saving,
-              maxLines: 3,
-              maxLength: 2000,
-              style: const TextStyle(fontFamily: _font, fontSize: 13),
-              decoration: InputDecoration(
-                hintText: 'Enter feedback or comment for this work update...',
-                hintStyle: const TextStyle(
-                  fontFamily: _font,
-                  fontSize: 13,
-                  color: Color(0xFF94A3B8),
-                ),
-                counterText: '',
-                filled: true,
-                fillColor: const Color(0xFFF8FAFC),
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                ),
-                enabledBorder: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
-                ),
-              ),
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 8),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
               Text(
-                _error!,
+                task.title.isNotEmpty ? task.title : 'Task Update',
                 style: const TextStyle(
                   fontFamily: _font,
-                  fontSize: 12,
-                  color: Color(0xFFDC2626),
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Color(0xFF475569),
+                ),
+              ),
+              const SizedBox(height: 12),
+              if (_loading)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: LinearProgressIndicator(minHeight: 2),
+                )
+              else if (_error != null)
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      _error!,
+                      style: const TextStyle(
+                        fontFamily: _font,
+                        fontSize: 12,
+                        color: Color(0xFFDC2626),
+                      ),
+                    ),
+                    TextButton(
+                      onPressed: _loadThread,
+                      child: const Text('Retry'),
+                    ),
+                  ],
+                )
+              else if (_comments.isNotEmpty)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxHeight: 220),
+                  child: ListView(
+                    shrinkWrap: true,
+                    children: [
+                      for (final c in _comments)
+                        Container(
+                          margin: EdgeInsets.only(
+                              bottom: 8, left: c.parentId != null ? 20 : 0),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 10, vertical: 8),
+                          decoration: BoxDecoration(
+                            color: c.isFromHR
+                                ? const Color(0xFFEFF6FF)
+                                : const Color(0xFFF8FAFC),
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: const Color(0xFFE2E8F0)),
+                          ),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Expanded(
+                                    child: Text(
+                                      '${c.authorName.isNotEmpty ? c.authorName : (c.isFromHR ? 'HR' : 'Staff')} · ${_timestamp(c.createdAt)}${c.isEdited ? ' · edited' : ''}',
+                                      style: const TextStyle(
+                                        fontFamily: _font,
+                                        fontSize: 11,
+                                        fontWeight: FontWeight.w600,
+                                        color: Color(0xFF64748B),
+                                      ),
+                                    ),
+                                  ),
+                                  if (!c.isFromHR && c.id.isNotEmpty)
+                                    TextButton(
+                                      key: ValueKey('reply_to_${c.id}'),
+                                      onPressed: _saving
+                                          ? null
+                                          : () => setState(() => _replyTo = c),
+                                      child: const Text('Reply'),
+                                    ),
+                                ],
+                              ),
+                              const SizedBox(height: 3),
+                              Text(
+                                c.text,
+                                style: const TextStyle(
+                                  fontFamily: _font,
+                                  fontSize: 13,
+                                  color: Color(0xFF0F172A),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              if (!_loading && _error == null && _comments.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 8),
+                  child: Text(
+                    'No messages yet. Send feedback to start the conversation.',
+                    style: TextStyle(
+                      fontFamily: _font,
+                      fontSize: 12,
+                      color: Color(0xFF64748B),
+                    ),
+                  ),
+                ),
+              if (_replyTo != null) ...[
+                const SizedBox(height: 4),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Replying to ${_replyTo!.authorName.isNotEmpty ? _replyTo!.authorName : 'staff'}',
+                        style: const TextStyle(
+                          fontFamily: _font,
+                          fontSize: 12,
+                          color: Color(0xFF475569),
+                        ),
+                      ),
+                    ),
+                    IconButton(
+                      tooltip: 'Cancel reply',
+                      onPressed: _saving
+                          ? null
+                          : () => setState(() => _replyTo = null),
+                      icon: const Icon(Icons.close, size: 16),
+                    ),
+                  ],
+                ),
+              ],
+              TextField(
+                key: const Key('hr_comment_input'),
+                controller: _controller,
+                enabled: !_saving,
+                maxLines: 3,
+                maxLength: 2000,
+                style: const TextStyle(fontFamily: _font, fontSize: 13),
+                decoration: InputDecoration(
+                  hintText: _replyTo == null
+                      ? 'Enter feedback or comment for this work update...'
+                      : 'Write a reply to this staff message...',
+                  hintStyle: const TextStyle(
+                    fontFamily: _font,
+                    fontSize: 13,
+                    color: Color(0xFF94A3B8),
+                  ),
+                  counterText: '',
+                  filled: true,
+                  fillColor: const Color(0xFFF8FAFC),
+                  border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
+                  enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    borderSide: const BorderSide(color: Color(0xFFE2E8F0)),
+                  ),
                 ),
               ),
             ],
-          ],
+          ),
         ),
       ),
       actions: [
         TextButton(
-          onPressed: _saving ? null : () => Navigator.of(context).pop(false),
+          onPressed: _saving ? null : () => Navigator.of(context).pop(),
           child: const Text('Cancel'),
         ),
         ElevatedButton(
@@ -2055,7 +2138,7 @@ class _DailyUpdateCommentDialogState extends State<_DailyUpdateCommentDialog> {
                   child: CircularProgressIndicator(
                       strokeWidth: 2, color: Colors.white),
                 )
-              : const Text('Submit Note'),
+              : Text(_replyTo == null ? 'Send Comment' : 'Send Reply'),
         ),
       ],
     );

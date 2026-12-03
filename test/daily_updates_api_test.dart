@@ -288,4 +288,146 @@ void main() {
     expect(calls, 2);
     expect(find.text('calling refreshed'), findsOneWidget);
   });
+
+  testWidgets('HR can reply to a staff message and the thread refreshes',
+      (tester) async {
+    tester.view.physicalSize = const Size(1920, 1080);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() => tester.view.resetPhysicalSize());
+    ApiService.setToken('hr-jwt');
+    var commentLoads = 0;
+    final requestPaths = <String>[];
+    http.Request? postedComment;
+    ApiService.client = MockClient((request) async {
+      requestPaths.add('${request.method} ${request.url.path}');
+      if (request.method == 'GET' &&
+          request.url.path == '/api/hr/daily-updates') {
+        return http.Response(
+          jsonEncode(envelope([
+            update(
+              id: 'u1',
+              employeeId: 'EMP1001',
+              employeeName: 'Anita Rao',
+              department: 'Tech',
+              title: 'Daily update',
+              text: 'Completed API work',
+            )
+          ])),
+          200,
+        );
+      }
+      if (request.method == 'GET' &&
+          request.url.path == '/api/hr/daily-updates/u1') {
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'message': 'Daily work update retrieved successfully',
+            'data': {
+              'id': 'u1',
+              'staffId': 'staff-1',
+              'employeeId': 'EMP1001',
+              'employeeName': 'Anita Rao',
+              'department': 'Tech',
+              'title': 'Daily update',
+              'date': '2026-12-01',
+              'updateText': 'Completed API work',
+              'createdAt': '2026-12-01T10:30:00.000Z',
+              'reviewStatus': 'REVIEWED',
+              'commentCount': commentLoads == 0 ? 1 : 2,
+            },
+          }),
+          200,
+        );
+      }
+      if (request.method == 'GET' &&
+          request.url.path == '/api/hr/daily-updates/u1/comments') {
+        commentLoads++;
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'message': 'Comments fetched successfully',
+            'data': [
+              {
+                'id': 'c1',
+                'parentId': null,
+                'text': 'Please share the test results.',
+                'authorName': 'Hana HR',
+                'authorRole': 'HR',
+                'isFromHR': true,
+                'createdAt': '2026-12-01T10:40:00.000Z',
+              },
+              {
+                'id': 'c2',
+                'parentId': 'c1',
+                'text': 'All tests passed.',
+                'authorName': 'Anita Rao',
+                'authorRole': 'STAFF',
+                'isFromHR': false,
+                'createdAt': '2026-12-01T10:50:00.000Z',
+              },
+              if (commentLoads > 1)
+                {
+                  'id': 'c3',
+                  'parentId': 'c2',
+                  'text': 'Thanks for the update.',
+                  'authorName': 'Hana HR',
+                  'authorRole': 'HR',
+                  'isFromHR': true,
+                  'createdAt': '2026-12-01T11:00:00.000Z',
+                },
+            ],
+          }),
+          200,
+        );
+      }
+      if (request.method == 'POST' &&
+          request.url.path == '/api/hr/daily-updates/u1/comments') {
+        postedComment = request;
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'data': {
+              'id': 'c3',
+              'parentId': 'c2',
+              'text': 'Thanks for the update.',
+              'authorName': 'Hana HR',
+              'authorRole': 'HR',
+              'createdAt': '2026-12-01T11:00:00.000Z',
+            },
+          }),
+          201,
+        );
+      }
+      throw StateError('Unexpected request: ${request.method} ${request.url}');
+    });
+
+    final provider = HRProvider();
+    await tester.pumpWidget(MaterialApp(
+      home: ChangeNotifierProvider<HRProvider>.value(
+        value: provider,
+        child: const TasksView(),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byKey(const Key('comment_u1')));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Daily Update Conversation: Anita Rao'), findsOneWidget);
+    expect(commentLoads, 1, reason: '$requestPaths');
+    expect(find.text('All tests passed.'), findsOneWidget);
+    expect(find.textContaining('Anita Rao · 2026-12-01'), findsOneWidget);
+    await tester.tap(find.byKey(const Key('reply_to_c2')));
+    await tester.enterText(
+        find.byKey(const Key('hr_comment_input')), 'Thanks for the update.');
+    await tester.tap(find.byKey(const Key('hr_comment_submit')));
+    await tester.pumpAndSettle();
+
+    expect(postedComment, isNotNull);
+    expect(jsonDecode(postedComment!.body), {
+      'text': 'Thanks for the update.',
+      'parentId': 'c2',
+    });
+    expect(commentLoads, 2);
+    expect(find.text('Thanks for the update.'), findsOneWidget);
+  });
 }

@@ -1792,6 +1792,9 @@ class HRProvider extends ChangeNotifier {
   Future<List<DailyUpdateComment>> loadDailyUpdateComments(String id) =>
       ApiService.getDailyUpdateComments(id);
 
+  Future<DailyUpdate> loadDailyUpdateDetail(String id) =>
+      ApiService.getDailyUpdate(id);
+
   Future<void> loadDailyUpdates({int? page}) async {
     final targetPage = page ?? dailyUpdatesPage;
     dailyUpdatesPage = targetPage;
