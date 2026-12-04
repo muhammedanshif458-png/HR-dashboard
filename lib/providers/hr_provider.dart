@@ -426,6 +426,8 @@ class HRProvider extends ChangeNotifier {
     return 'NOT_CHECKED_IN';
   }
 
+  bool get isSelfCheckedInToday => dashboardShiftStatusCode != 'NOT_CHECKED_IN';
+
   bool get isSelfOnBreak {
     if (apiShiftSummary?['onBreak'] == true) return true;
     if (dashboardShiftStatusCode == 'ON_BREAK') return true;
@@ -2641,6 +2643,8 @@ class HRProvider extends ChangeNotifier {
       _currentScreen = 'staff-portal';
       isLoginLoading = false;
       loginError = '';
+      initGlobalHrSocketListeners();
+      connectGlobalHrSocket();
       notifyListeners();
       return true;
     }
@@ -2650,6 +2654,7 @@ class HRProvider extends ChangeNotifier {
     loginError = '';
     unawaited(loadPersistedReadNotifications(forUserId: _currentUser?.id));
     initGlobalHrSocketListeners();
+    connectGlobalHrSocket();
     fetchDashboardData();
     notifyListeners();
     return true;
@@ -2707,6 +2712,7 @@ class HRProvider extends ChangeNotifier {
     _loadedApiDepartmentChatKeys.clear();
     loginError = '';
     isLoginLoading = false;
+    ChatSocketService().disposeSocket();
     ApiService.clearTokens();
     notifyListeners();
   }
@@ -4236,8 +4242,38 @@ class HRProvider extends ChangeNotifier {
     }
   }
 
+  bool _isSilentShiftSyncing = false;
+
+  /// Silently reconciles self shift status and live dashboard counts across active sessions
+  /// without disturbing UI loading indicators.
+  Future<void> syncShiftAndDashboardSilent({bool includeMetrics = false}) async {
+    if (!ApiService.hasToken || _isSilentShiftSyncing) return;
+    _isSilentShiftSyncing = true;
+    try {
+      await loadShiftStatus(silent: true);
+      if (includeMetrics && !ApiService.isStaffRole) {
+        try {
+          final metricsRes = await ApiService.getDashboardMetrics()
+              .timeout(const Duration(seconds: 4));
+          if (metricsRes['data'] is Map<String, dynamic>) {
+            apiDashboardMetrics = metricsRes['data'] as Map<String, dynamic>;
+            _applyShiftResponse(apiDashboardMetrics);
+          }
+        } catch (_) {}
+      }
+      notifyListeners();
+    } finally {
+      _isSilentShiftSyncing = false;
+    }
+  }
+
   /// Dispatches check-in (`POST /api/hr/attendance/check-in` for HR/Admin, `/api/staff/attendance/check-in` for Staff).
   Future<bool> checkInStaff({String? workMode, String? remarks}) async {
+    if (isSelfCheckedInToday) {
+      staffAttendanceError = 'You have already checked in for today.';
+      notifyListeners();
+      return false;
+    }
     isStaffAttendanceLoading = true;
     staffAttendanceError = null;
     notifyListeners();
@@ -4256,7 +4292,15 @@ class HRProvider extends ChangeNotifier {
       }
       return true;
     } catch (e) {
-      staffAttendanceError = e.toString().replaceFirst('Exception: ', '');
+      final errorMessage = e.toString().replaceFirst('Exception: ', '');
+      // Reconcile state with backend in case another session checked in first
+      if (ApiService.hasToken) {
+        await loadShiftStatus(silent: true);
+        if (!isStaffUser) {
+          unawaited(loadAttendance());
+        }
+      }
+      staffAttendanceError = errorMessage;
       notifyListeners();
       return false;
     } finally {
@@ -5422,10 +5466,35 @@ class HRProvider extends ChangeNotifier {
   VoidCallback? _globalSocketLeaveAppliedCleanup;
   VoidCallback? _globalSocketLeaveCancelledCleanup;
   VoidCallback? _globalSocketTaskCompletedCleanup;
+  VoidCallback? _globalSocketShiftUpdatedCleanup;
+  VoidCallback? _globalSocketAttendanceUpdatedCleanup;
+  VoidCallback? _globalSocketReconnectSyncCleanup;
 
-  /// Global Socket.IO listeners for real-time leave, task, and cross-department chat notifications
+  /// Global Socket.IO listeners for real-time shift, leave, task, and cross-department chat notifications
   void initGlobalHrSocketListeners() {
+    _globalSocketShiftUpdatedCleanup?.call();
+    _globalSocketShiftUpdatedCleanup =
+        ChatSocketService().addShiftUpdatedListener((data) {
+      _handleRealtimeShiftUpdated(data);
+    });
+
+    _globalSocketReconnectSyncCleanup?.call();
+    _globalSocketReconnectSyncCleanup =
+        ChatSocketService().addAnyReconnectListener(() {
+      if (ApiService.hasToken) {
+        unawaited(syncShiftAndDashboardSilent(includeMetrics: !ApiService.isStaffRole));
+      }
+    });
+
     if (ApiService.isStaffRole) return;
+
+    _globalSocketAttendanceUpdatedCleanup?.call();
+    _globalSocketAttendanceUpdatedCleanup =
+        ChatSocketService().addAttendanceUpdatedListener((data) {
+      if (ApiService.hasToken && !isDashboardLoading && !isStaffAttendanceLoading) {
+        unawaited(syncShiftAndDashboardSilent(includeMetrics: true));
+      }
+    });
 
     _globalSocketMsgCleanup?.call();
     _globalSocketMsgCleanup = ChatSocketService().addMessageListener((msg) {
@@ -5456,11 +5525,34 @@ class HRProvider extends ChangeNotifier {
     });
   }
 
-  /// Connects the real-time Socket.IO gateway for HR users
+  /// Connects the real-time Socket.IO gateway for authenticated users
   void connectGlobalHrSocket() {
-    if (!ApiService.isStaffRole && ApiService.hasToken && !ChatSocketService().isTestMode) {
+    if (ApiService.hasToken && !ChatSocketService().isTestMode) {
       ChatSocketService().connect();
     }
+  }
+
+  void _handleRealtimeShiftUpdated(Map<String, dynamic> data) {
+    final eventUserId = data['userId']?.toString().trim() ?? '';
+    final eventEmpId = data['employeeId']?.toString().trim().toLowerCase() ?? '';
+    final currentUserId = _authenticatedUserId?.trim() ?? '';
+    final currentEmpId = _currentUser?.employeeId.trim().toLowerCase() ?? '';
+
+    if (eventUserId.isNotEmpty &&
+        currentUserId.isNotEmpty &&
+        eventUserId != currentUserId) {
+      return;
+    }
+    if (eventUserId.isEmpty &&
+        eventEmpId.isNotEmpty &&
+        currentEmpId.isNotEmpty &&
+        eventEmpId != currentEmpId) {
+      return;
+    }
+
+    _applyShiftResponse(data);
+    staffAttendanceError = null;
+    notifyListeners();
   }
 
   void _handleRealtimeLeaveApplied(Map<String, dynamic> data) {

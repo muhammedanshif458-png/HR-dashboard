@@ -27,6 +27,9 @@ class ChatSocketService {
   final List<void Function(Map<String, dynamic> data)> _leaveAppliedListeners = [];
   final List<void Function(Map<String, dynamic> data)> _leaveCancelledListeners = [];
   final List<void Function(Map<String, dynamic> data)> _taskCompletedListeners = [];
+  final List<void Function(Map<String, dynamic> data)> _shiftUpdatedListeners = [];
+  final List<void Function(Map<String, dynamic> data)> _attendanceUpdatedListeners = [];
+  final List<void Function()> _anyReconnectListeners = [];
 
   bool get isConnected => _isConnected;
   String? get currentDepartmentKey => _currentDepartmentKey;
@@ -84,12 +87,19 @@ class ChatSocketService {
           _emitJoinDepartment(_currentDepartmentKey!);
         }
 
-        // If previously disconnected, notify listeners to fetch missed messages
-        if (_lastDisconnectTime != null && _currentDepartmentKey != null) {
-          final dept = _currentDepartmentKey!;
-          for (final listener in List.of(_reconnectListeners)) {
+        // If previously disconnected, notify listeners to fetch missed messages & shift state
+        if (_lastDisconnectTime != null) {
+          if (_currentDepartmentKey != null) {
+            final dept = _currentDepartmentKey!;
+            for (final listener in List.of(_reconnectListeners)) {
+              try {
+                listener(dept);
+              } catch (_) {}
+            }
+          }
+          for (final listener in List.of(_anyReconnectListeners)) {
             try {
-              listener(dept);
+              listener();
             } catch (_) {}
           }
         }
@@ -114,6 +124,8 @@ class ChatSocketService {
       _socket!.on('leave_applied', (data) => _handleLeaveApplied(data));
       _socket!.on('leave_cancelled', (data) => _handleLeaveCancelled(data));
       _socket!.on('task_completed', (data) => _handleTaskCompleted(data));
+      _socket!.on('shift_updated', (data) => _handleShiftUpdated(data));
+      _socket!.on('attendance_updated', (data) => _handleAttendanceUpdated(data));
     } catch (_) {
       _isConnected = false;
       _notifyConnectionStatus(false);
@@ -192,6 +204,34 @@ class ChatSocketService {
           ? data
           : Map<String, dynamic>.from(data as Map);
       for (final listener in List.of(_taskCompletedListeners)) {
+        try {
+          listener(json);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  void _handleShiftUpdated(dynamic data) {
+    if (data == null) return;
+    try {
+      final Map<String, dynamic> json = data is Map<String, dynamic>
+          ? data
+          : Map<String, dynamic>.from(data as Map);
+      for (final listener in List.of(_shiftUpdatedListeners)) {
+        try {
+          listener(json);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  void _handleAttendanceUpdated(dynamic data) {
+    if (data == null) return;
+    try {
+      final Map<String, dynamic> json = data is Map<String, dynamic>
+          ? data
+          : Map<String, dynamic>.from(data as Map);
+      for (final listener in List.of(_attendanceUpdatedListeners)) {
         try {
           listener(json);
         } catch (_) {}
@@ -286,6 +326,14 @@ class ChatSocketService {
     _handleTaskCompleted(data);
   }
 
+  void emitTestShiftUpdated(Map<String, dynamic> data) {
+    _handleShiftUpdated(data);
+  }
+
+  void emitTestAttendanceUpdated(Map<String, dynamic> data) {
+    _handleAttendanceUpdated(data);
+  }
+
   // Listener registrations
 
   void Function() addMessageListener(
@@ -331,6 +379,23 @@ class ChatSocketService {
     return () => _taskCompletedListeners.remove(listener);
   }
 
+  void Function() addShiftUpdatedListener(
+      void Function(Map<String, dynamic> data) listener) {
+    _shiftUpdatedListeners.add(listener);
+    return () => _shiftUpdatedListeners.remove(listener);
+  }
+
+  void Function() addAttendanceUpdatedListener(
+      void Function(Map<String, dynamic> data) listener) {
+    _attendanceUpdatedListeners.add(listener);
+    return () => _attendanceUpdatedListeners.remove(listener);
+  }
+
+  void Function() addAnyReconnectListener(void Function() listener) {
+    _anyReconnectListeners.add(listener);
+    return () => _anyReconnectListeners.remove(listener);
+  }
+
   /// Clean up listeners and disconnect socket.
   void disposeSocket() {
     leaveDepartment();
@@ -342,6 +407,8 @@ class ChatSocketService {
         _socket!.off('leave_applied');
         _socket!.off('leave_cancelled');
         _socket!.off('task_completed');
+        _socket!.off('shift_updated');
+        _socket!.off('attendance_updated');
         _socket!.disconnect();
         _socket!.dispose();
       } catch (_) {}

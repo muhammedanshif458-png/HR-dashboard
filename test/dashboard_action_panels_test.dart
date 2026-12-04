@@ -15,6 +15,7 @@ import 'package:ly_hr_dashboard_flutter/models/hr_models.dart';
 import 'package:ly_hr_dashboard_flutter/models/staff.dart';
 import 'package:ly_hr_dashboard_flutter/providers/hr_provider.dart';
 import 'package:ly_hr_dashboard_flutter/services/api_service.dart';
+import 'package:ly_hr_dashboard_flutter/services/chat_socket_service.dart';
 
 Staff _createHrAdmin() => Staff(
       id: 'emp_hr_1',
@@ -83,11 +84,13 @@ void main() {
 
   setUp(() {
     HRProvider.enableTestFixtures = false;
+    ChatSocketService().isTestMode = true;
     ApiService.clearTokens();
   });
 
   tearDown(() {
     HRProvider.enableTestFixtures = false;
+    ChatSocketService().isTestMode = false;
     ApiService.client = http.Client();
     ApiService.clearTokens();
   });
@@ -721,6 +724,150 @@ void main() {
           }
         }
       });
+    });
+
+    testWidgets(
+        'Cross-session shift_updated socket event updates open dashboard and disables Check-in',
+        (tester) async {
+      tester.view.physicalSize = const Size(1440, 1100);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      ApiService.setTokens(accessToken: 'jwt_cross_session', role: 'HR');
+      ApiService.client = MockClient((request) async {
+        if (request.url.path == '/api/hr/attendance/shift-status' ||
+            request.url.path == '/api/hr/attendance/today') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'shiftStatus': 'NOT_CHECKED_IN',
+                'shiftStatusLabel': 'Not Checked In',
+                'shiftWindow': '09:00 - 18:00',
+                'duration': '00h 00m',
+              }
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'success': true, 'data': {}}), 200);
+      });
+
+      final provider = HRProvider();
+      provider.setCurrentUserForTesting(_createHrAdmin());
+      provider.hasLoadedApiDashboard = true;
+      provider.apiShiftSummary = {
+        'shiftStatus': 'NOT_CHECKED_IN',
+        'shiftStatusLabel': 'Not Checked In',
+        'shiftWindow': '09:00 - 18:00',
+        'duration': '00h 00m',
+      };
+      provider.hasLoadedShiftStatus = true;
+
+      await tester.pumpWidget(wrapDashboard(provider));
+      await tester.pump();
+
+      expect(find.text('NOT CHECKED IN'), findsOneWidget);
+      var checkInButton = tester.widget<ElevatedButton>(
+          find.byKey(const ValueKey('dashboard_checkin_btn')));
+      expect(checkInButton.onPressed, isNotNull);
+
+      // Simulate another laptop checking in at 10:29 AM via Socket.IO
+      ChatSocketService().emitTestShiftUpdated({
+        'employeeId': 'EMP001',
+        'shiftStatus': 'CHECKED_IN',
+        'shiftStatusLabel': 'Checked In',
+        'shiftWindow': '09:00 - 18:00',
+        'checkInTime': '10:29 AM',
+        'workMode': 'In-Office',
+        'duration': '00h 00m',
+      });
+      await tester.pump();
+
+      expect(find.text('CHECKED IN'), findsOneWidget);
+      expect(find.text('10:29 AM'), findsOneWidget);
+
+      checkInButton = tester.widget<ElevatedButton>(
+          find.byKey(const ValueKey('dashboard_checkin_btn')));
+      expect(checkInButton.onPressed, isNull);
+    });
+
+    testWidgets(
+        'Duplicate check-in error on stale session shows server restriction and reconciles 10:29 AM check-in',
+        (tester) async {
+      tester.view.physicalSize = const Size(1440, 1100);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      ApiService.setTokens(accessToken: 'jwt_dup_reconcile', role: 'HR');
+      ApiService.client = MockClient((request) async {
+        if (request.url.path == '/api/hr/attendance/check-in') {
+          return http.Response(
+            jsonEncode({
+              'success': false,
+              'message': 'You have already checked in for today',
+            }),
+            400,
+          );
+        }
+        if (request.url.path == '/api/hr/attendance/shift-status' ||
+            request.url.path == '/api/hr/attendance/today') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'shiftStatus': 'CHECKED_IN',
+                'shiftStatusLabel': 'Checked In',
+                'shiftWindow': '09:00 - 18:00',
+                'checkInTime': '10:29 AM',
+                'workMode': 'In-Office',
+                'duration': '00h 09m',
+              }
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'success': true, 'data': []}), 200);
+      });
+
+      final provider = HRProvider();
+      provider.setCurrentUserForTesting(_createHrAdmin());
+      provider.hasLoadedApiDashboard = true;
+      provider.hasLoadedShiftStatus = true;
+      provider.apiShiftSummary = {
+        'shiftStatus': 'NOT_CHECKED_IN',
+        'shiftStatusLabel': 'Not Checked In',
+        'shiftWindow': '09:00 - 18:00',
+        'duration': '00h 00m',
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(fontFamily: 'Plus Jakarta Sans'),
+          home: Scaffold(
+            body: ChangeNotifierProvider<HRProvider>.value(
+              value: provider,
+              child: const SingleChildScrollView(
+                padding: EdgeInsets.all(16),
+                child: DashboardActionPanels(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.ensureVisible(
+          find.byKey(const ValueKey('dashboard_checkin_btn')));
+      await tester.tap(find.byKey(const ValueKey('dashboard_checkin_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('You have already checked in for today'), findsOneWidget);
+      expect(find.text('CHECKED IN'), findsOneWidget);
+      expect(find.text('10:29 AM'), findsOneWidget);
+      final checkInButton = tester.widget<ElevatedButton>(
+          find.byKey(const ValueKey('dashboard_checkin_btn')));
+      expect(checkInButton.onPressed, isNull);
     });
   });
 }

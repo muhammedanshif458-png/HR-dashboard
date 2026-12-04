@@ -80,6 +80,7 @@ class DashboardActionPanels extends StatelessWidget {
     bool stretchVertical = false,
   }) {
     final hasActiveBreak = hrProvider.isSelfOnBreak;
+    final isAlreadyCheckedIn = hrProvider.isSelfCheckedInToday;
     final isLoading = hrProvider.isStaffAttendanceLoading;
     final statusLabel = hrProvider.dashboardShiftStatusLabel;
 
@@ -221,7 +222,7 @@ class DashboardActionPanels extends StatelessWidget {
                       height: 42,
                       child: ElevatedButton.icon(
                         key: const ValueKey('dashboard_checkin_btn'),
-                        onPressed: isLoading
+                        onPressed: (isLoading || isAlreadyCheckedIn)
                             ? null
                             : () => _handleCheckIn(context, hrProvider),
                         style: ElevatedButton.styleFrom(
@@ -635,6 +636,14 @@ class DashboardActionPanels extends StatelessWidget {
 
   Future<void> _handleCheckIn(
       BuildContext context, HRProvider hrProvider) async {
+    if (hrProvider.isSelfCheckedInToday) {
+      _showFeedback(
+        context,
+        'You have already checked in for today.',
+        isError: true,
+      );
+      return;
+    }
     final ok = await hrProvider.checkInStaff(
       workMode: hrProvider.dashboardWorkModeDisplay,
     );

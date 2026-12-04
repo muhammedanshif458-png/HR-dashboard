@@ -61,6 +61,7 @@ class _HRDashboardViewState extends State<HRDashboardView>
     with WidgetsBindingObserver {
   int _checkedOutCount = 0;
   Timer? _greetingTimer;
+  Timer? _shiftSyncTimer;
   late String _greeting;
 
   String _calculateGreeting() {
@@ -107,17 +108,22 @@ class _HRDashboardViewState extends State<HRDashboardView>
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         final hrProvider = context.read<HRProvider>();
+        hrProvider.connectGlobalHrSocket();
         if (!hrProvider.hasLoadedApiDashboard && ApiService.hasToken) {
           hrProvider.fetchDashboardData();
         } else if (ApiService.hasToken) {
-          if (!hrProvider.hasLoadedShiftStatus) {
-            unawaited(hrProvider.loadShiftStatus());
-          }
+          unawaited(hrProvider.syncShiftAndDashboardSilent(includeMetrics: true));
           if (!hrProvider.hasLoadedLeaveBalance) {
             unawaited(hrProvider.loadLeaveBalance());
           }
         }
       }
+    });
+    _shiftSyncTimer = Timer.periodic(const Duration(seconds: 20), (_) {
+      if (!mounted || !ApiService.hasToken) return;
+      unawaited(context
+          .read<HRProvider>()
+          .syncShiftAndDashboardSilent(includeMetrics: true));
     });
   }
 
@@ -131,6 +137,11 @@ class _HRDashboardViewState extends State<HRDashboardView>
         });
       }
       _scheduleNextGreetingUpdate();
+      if (mounted && ApiService.hasToken) {
+        unawaited(context
+            .read<HRProvider>()
+            .syncShiftAndDashboardSilent(includeMetrics: true));
+      }
     }
   }
 
@@ -150,6 +161,7 @@ class _HRDashboardViewState extends State<HRDashboardView>
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
     _greetingTimer?.cancel();
+    _shiftSyncTimer?.cancel();
     super.dispose();
   }
 
