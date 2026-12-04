@@ -216,7 +216,9 @@ class _LeaveManagementViewState extends State<LeaveManagementView> {
 
             // Filters Card
             Card(
-              elevation: 0,
+              elevation: 2.5,
+              shadowColor: const Color(0x140F172A),
+              surfaceTintColor: Colors.transparent,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(24),
                 side: const BorderSide(color: Color(0xFFE2E8F0)),
@@ -449,7 +451,9 @@ class _LeaveManagementViewState extends State<LeaveManagementView> {
 
             // Leaves Table / List
             Card(
-              elevation: 0,
+              elevation: 2.5,
+              shadowColor: const Color(0x140F172A),
+              surfaceTintColor: Colors.transparent,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(24),
                 side: const BorderSide(color: Color(0xFFE2E8F0)),

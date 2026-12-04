@@ -27,6 +27,7 @@ class ChatSocketService {
   final List<void Function(Map<String, dynamic> data)> _leaveAppliedListeners = [];
   final List<void Function(Map<String, dynamic> data)> _leaveCancelledListeners = [];
   final List<void Function(Map<String, dynamic> data)> _taskCompletedListeners = [];
+  final List<void Function(Map<String, dynamic> data)> _breakOvertimeListeners = [];
   final List<void Function(Map<String, dynamic> data)> _shiftUpdatedListeners = [];
   final List<void Function(Map<String, dynamic> data)> _attendanceUpdatedListeners = [];
   final List<void Function()> _anyReconnectListeners = [];
@@ -124,6 +125,7 @@ class ChatSocketService {
       _socket!.on('leave_applied', (data) => _handleLeaveApplied(data));
       _socket!.on('leave_cancelled', (data) => _handleLeaveCancelled(data));
       _socket!.on('task_completed', (data) => _handleTaskCompleted(data));
+      _socket!.on('break_overtime', (data) => _handleBreakOvertime(data));
       _socket!.on('shift_updated', (data) => _handleShiftUpdated(data));
       _socket!.on('attendance_updated', (data) => _handleAttendanceUpdated(data));
     } catch (_) {
@@ -204,6 +206,20 @@ class ChatSocketService {
           ? data
           : Map<String, dynamic>.from(data as Map);
       for (final listener in List.of(_taskCompletedListeners)) {
+        try {
+          listener(json);
+        } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  void _handleBreakOvertime(dynamic data) {
+    if (data == null) return;
+    try {
+      final Map<String, dynamic> json = data is Map<String, dynamic>
+          ? data
+          : Map<String, dynamic>.from(data as Map);
+      for (final listener in List.of(_breakOvertimeListeners)) {
         try {
           listener(json);
         } catch (_) {}
@@ -326,6 +342,10 @@ class ChatSocketService {
     _handleTaskCompleted(data);
   }
 
+  void emitTestBreakOvertime(Map<String, dynamic> data) {
+    _handleBreakOvertime(data);
+  }
+
   void emitTestShiftUpdated(Map<String, dynamic> data) {
     _handleShiftUpdated(data);
   }
@@ -379,6 +399,12 @@ class ChatSocketService {
     return () => _taskCompletedListeners.remove(listener);
   }
 
+  void Function() addBreakOvertimeListener(
+      void Function(Map<String, dynamic> data) listener) {
+    _breakOvertimeListeners.add(listener);
+    return () => _breakOvertimeListeners.remove(listener);
+  }
+
   void Function() addShiftUpdatedListener(
       void Function(Map<String, dynamic> data) listener) {
     _shiftUpdatedListeners.add(listener);
@@ -407,6 +433,7 @@ class ChatSocketService {
         _socket!.off('leave_applied');
         _socket!.off('leave_cancelled');
         _socket!.off('task_completed');
+        _socket!.off('break_overtime');
         _socket!.off('shift_updated');
         _socket!.off('attendance_updated');
         _socket!.disconnect();

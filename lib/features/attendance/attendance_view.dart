@@ -3,6 +3,7 @@ import 'package:provider/provider.dart';
 import '../../providers/hr_provider.dart';
 import '../../models/hr_models.dart';
 import '../../core/department_helper.dart';
+import '../../core/theme.dart';
 import '../../utils/date_time_utils.dart';
 import '../../widgets/header.dart';
 import '../../widgets/sidebar.dart';
@@ -338,11 +339,7 @@ class _AttendanceViewState extends State<AttendanceView> {
 
             // Filter Bar
             Container(
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(14),
-                border: Border.all(color: const Color(0xFFE2E8F0)),
-              ),
+              decoration: AppTheme.cardDecoration(radius: 14),
               padding:
                   const EdgeInsets.symmetric(horizontal: 16.0, vertical: 12.0),
               child: Wrap(
@@ -806,12 +803,7 @@ class _AttendanceViewState extends State<AttendanceView> {
                               ),
                             )
                           : Container(
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(16),
-                                border:
-                                    Border.all(color: const Color(0xFFE2E8F0)),
-                              ),
+                              decoration: AppTheme.cardDecoration(radius: 16),
                               clipBehavior: Clip.antiAlias,
                               child: Column(
                                 children: [
@@ -1273,12 +1265,11 @@ class _AttendanceViewState extends State<AttendanceView> {
         borderRadius: BorderRadius.circular(20),
         child: Container(
           padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
+          decoration: AppTheme.tintedCardDecoration(
             color: backgroundColor,
-            borderRadius: BorderRadius.circular(20),
-            border: isActive
-                ? Border.all(color: const Color(0xFF4F46E5), width: 1.5)
-                : null,
+            radius: 20,
+            borderColor: isActive ? const Color(0xFF4F46E5) : null,
+            borderWidth: isActive ? 1.5 : 1.0,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

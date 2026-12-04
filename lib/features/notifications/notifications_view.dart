@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../core/theme.dart';
 import '../../providers/hr_provider.dart';
 import '../../models/notification_item.dart';
 import '../../widgets/header.dart';
@@ -340,13 +341,7 @@ class _NotificationsViewState extends State<NotificationsView> {
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
         border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x050F172A),
-            blurRadius: 4,
-            offset: Offset(0, 1),
-          ),
-        ],
+        boxShadow: AppTheme.subtleCardShadows,
       ),
       child: Row(
         children: [
@@ -557,10 +552,17 @@ class _NotificationsViewState extends State<NotificationsView> {
         categoryLabel = 'Leave Cancelled';
         break;
       case NotificationCategory.attendance:
-        categoryColor = const Color(0xFF0D9488);
-        categoryBg = const Color(0xFFCCFBF1);
-        categoryIcon = Icons.access_time_rounded;
-        categoryLabel = 'Attendance Correction';
+        if (item.metadata?['type'] == 'BREAK_OVERTIME') {
+          categoryColor = const Color(0xFFD97706);
+          categoryBg = const Color(0xFFFEF3C7);
+          categoryIcon = Icons.timer_off_outlined;
+          categoryLabel = 'Break Overtime';
+        } else {
+          categoryColor = const Color(0xFF0D9488);
+          categoryBg = const Color(0xFFCCFBF1);
+          categoryIcon = Icons.access_time_rounded;
+          categoryLabel = 'Attendance Correction';
+        }
         break;
       case NotificationCategory.regularisation:
         categoryColor = const Color(0xFF4F46E5);
@@ -616,13 +618,7 @@ class _NotificationsViewState extends State<NotificationsView> {
           color: item.isRead ? const Color(0xFFE2E8F0) : const Color(0xFF93C5FD),
           width: item.isRead ? 1.0 : 1.5,
         ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x050F172A),
-            blurRadius: 4,
-            offset: Offset(0, 1),
-          ),
-        ],
+        boxShadow: AppTheme.subtleCardShadows,
       ),
       child: Material(
         color: Colors.transparent,
@@ -812,11 +808,7 @@ class _NotificationsViewState extends State<NotificationsView> {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
+      decoration: AppTheme.cardDecoration(radius: 16),
       child: const Column(
         mainAxisSize: MainAxisSize.min,
         children: [
@@ -843,10 +835,9 @@ class _NotificationsViewState extends State<NotificationsView> {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 36, horizontal: 24),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFFCA5A5)),
+      decoration: AppTheme.cardDecoration(
+        radius: 16,
+        borderColor: const Color(0xFFFCA5A5),
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
@@ -906,11 +897,7 @@ class _NotificationsViewState extends State<NotificationsView> {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.symmetric(vertical: 48, horizontal: 24),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
+      decoration: AppTheme.cardDecoration(radius: 16),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../core/theme.dart';
 import '../models/birthday_item.dart';
 import '../providers/hr_provider.dart';
 
@@ -135,6 +136,7 @@ class _BirthdayCelebrationSectionState extends State<BirthdayCelebrationSection>
               colors: [Color(0xFFFFF1F5), Color(0xFFF5F3FF)]),
           borderRadius: BorderRadius.circular(14),
           border: Border.all(color: const Color(0xFFFBCFE8)),
+          boxShadow: AppTheme.subtleCardShadows,
         ),
         child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
           CircleAvatar(
@@ -195,6 +197,7 @@ class _BirthdayCelebrationSectionState extends State<BirthdayCelebrationSection>
           color: const Color(0xFFFFF1F5),
           borderRadius: BorderRadius.circular(12),
           border: Border.all(color: const Color(0xFFFBCFE8)),
+          boxShadow: AppTheme.subtleCardShadows,
         ),
         child: child,
       );

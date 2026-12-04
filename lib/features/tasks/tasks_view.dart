@@ -5,6 +5,7 @@ import '../../providers/hr_provider.dart';
 import '../../services/api_service.dart';
 import '../../models/hr_models.dart';
 import '../../core/department_helper.dart';
+import '../../core/theme.dart';
 import '../../widgets/header.dart';
 import '../../widgets/sidebar.dart';
 import '../../widgets/custom_date_range_picker.dart';
@@ -580,18 +581,7 @@ class _TasksViewState extends State<TasksView> {
       BuildContext context, HRProvider hrProvider, List<DailyUpdate> updates) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x06000000),
-            blurRadius: 12,
-            offset: Offset(0, 4),
-          ),
-        ],
-      ),
+      decoration: AppTheme.cardDecoration(radius: 24),
       child: Row(
         children: [
           Expanded(
@@ -1032,13 +1022,7 @@ class _TasksViewState extends State<TasksView> {
               : const Color(0xFFE2E8F0),
           width: _isSelectionMode && isSelected ? 1.5 : 1.0,
         ),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x06000000),
-            blurRadius: 10,
-            offset: Offset(0, 3),
-          ),
-        ],
+        boxShadow: AppTheme.cardShadows,
       ),
       child: InkWell(
         borderRadius: BorderRadius.circular(20),
@@ -1684,18 +1668,7 @@ class _TasksViewState extends State<TasksView> {
         const SizedBox(height: 12),
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: const Color(0xFFE2E8F0)),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x06000000),
-                blurRadius: 10,
-                offset: Offset(0, 3),
-              ),
-            ],
-          ),
+          decoration: AppTheme.cardDecoration(radius: 20),
           child: Row(
             children: [
               CircleAvatar(

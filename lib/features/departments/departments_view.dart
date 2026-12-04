@@ -4,6 +4,7 @@ import '../../providers/hr_provider.dart';
 import '../../models/department.dart';
 import '../../models/staff.dart';
 import '../../core/department_helper.dart';
+import '../../core/theme.dart';
 import '../../widgets/header.dart';
 import '../../widgets/sidebar.dart';
 
@@ -643,18 +644,7 @@ class _DepartmentsViewState extends State<DepartmentsView> {
     }
 
     return Container(
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x06000000),
-            blurRadius: 14,
-            offset: Offset(0, 4),
-          ),
-        ],
-      ),
+      decoration: AppTheme.cardDecoration(radius: 24),
       child: Material(
         color: Colors.transparent,
         borderRadius: BorderRadius.circular(24),
@@ -1573,11 +1563,9 @@ class _DepartmentsViewState extends State<DepartmentsView> {
                           Expanded(
                             child: Container(
                               padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(14),
-                                border:
-                                    Border.all(color: const Color(0xFFE2E8F0)),
+                              decoration: AppTheme.cardDecoration(
+                                radius: 14,
+                                shadows: AppTheme.subtleCardShadows,
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1627,11 +1615,9 @@ class _DepartmentsViewState extends State<DepartmentsView> {
                           Expanded(
                             child: Container(
                               padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(14),
-                                border:
-                                    Border.all(color: const Color(0xFFE2E8F0)),
+                              decoration: AppTheme.cardDecoration(
+                                radius: 14,
+                                shadows: AppTheme.subtleCardShadows,
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,
@@ -1681,11 +1667,9 @@ class _DepartmentsViewState extends State<DepartmentsView> {
                           Expanded(
                             child: Container(
                               padding: const EdgeInsets.all(14),
-                              decoration: BoxDecoration(
-                                color: Colors.white,
-                                borderRadius: BorderRadius.circular(14),
-                                border:
-                                    Border.all(color: const Color(0xFFE2E8F0)),
+                              decoration: AppTheme.cardDecoration(
+                                radius: 14,
+                                shadows: AppTheme.subtleCardShadows,
                               ),
                               child: Column(
                                 crossAxisAlignment: CrossAxisAlignment.start,

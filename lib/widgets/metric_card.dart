@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../core/theme.dart';
 
 class MetricCard extends StatelessWidget {
   final String label;
@@ -48,18 +49,11 @@ class MetricCard extends StatelessWidget {
           decoration: BoxDecoration(
             color: isActive ? toneColor.withValues(alpha: 0.08) : Colors.white,
             border: Border.all(
-              color: isActive ? toneColor : const Color(0xFFE2E8F0),
+              color: isActive ? toneColor : AppTheme.cardBorder,
               width: isActive ? 1.5 : 1.0,
             ),
-            borderRadius: BorderRadius.circular(10),
-            boxShadow: [
-              if (!isActive)
-                BoxShadow(
-                  color: Colors.black.withValues(alpha: 0.02),
-                  blurRadius: 3,
-                  offset: const Offset(0, 1),
-                ),
-            ],
+            borderRadius: BorderRadius.circular(12),
+            boxShadow: isActive ? AppTheme.subtleCardShadows : AppTheme.cardShadows,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,

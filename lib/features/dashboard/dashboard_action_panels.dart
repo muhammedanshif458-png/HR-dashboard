@@ -1,14 +1,44 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/theme.dart';
+import '../../models/hr_models.dart';
 import '../../providers/hr_provider.dart';
 
 /// Displays the two self-service summary and quick-action cards directly above
 /// `Member's Leave` on the HR Dashboard:
 /// 1. `Attendance & Shift Actions`
 /// 2. `Leave Balance & Quick Request`
-class DashboardActionPanels extends StatelessWidget {
+class DashboardActionPanels extends StatefulWidget {
   const DashboardActionPanels({super.key});
+
+  @override
+  State<DashboardActionPanels> createState() => _DashboardActionPanelsState();
+}
+
+class _DashboardActionPanelsState extends State<DashboardActionPanels> {
+  Timer? _liveDurationTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    _liveDurationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (!mounted) return;
+      final provider = context.read<HRProvider>();
+      final code = provider.dashboardShiftStatusCode;
+      if (code == 'CHECKED_IN' || provider.isSelfOnBreak) {
+        setState(() {});
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _liveDurationTimer?.cancel();
+    super.dispose();
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -60,18 +90,7 @@ class DashboardActionPanels extends StatelessWidget {
   }
 
   BoxDecoration _cardDecoration() {
-    return BoxDecoration(
-      color: Colors.white,
-      borderRadius: BorderRadius.circular(22),
-      border: Border.all(color: const Color(0xFFF1F5F9)),
-      boxShadow: const [
-        BoxShadow(
-          color: Color(0x06000000),
-          blurRadius: 12,
-          offset: Offset(0, 4),
-        ),
-      ],
-    );
+    return AppTheme.cardDecoration(radius: 22);
   }
 
   Widget _buildShiftActionsCard(
@@ -184,34 +203,87 @@ class DashboardActionPanels extends StatelessWidget {
           Container(
             width: double.infinity,
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-            decoration: BoxDecoration(
+            decoration: AppTheme.cardDecoration(
               color: const Color(0xFFF8FAFC),
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: const Color(0xFFF1F5F9)),
+              radius: 14,
+              borderColor: AppTheme.innerTileBorder,
+              shadows: const [],
             ),
-            child: Row(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Expanded(
-                  child: _buildSummaryStat(
-                    label: 'CHECK-IN',
-                    value: hrProvider.dashboardCheckInDisplay,
-                  ),
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _buildShiftLiveStatusIndicator(
+                            hrProvider.dashboardShiftStatusCode,
+                            hasActiveBreak: hasActiveBreak,
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            hrProvider.dashboardActiveTimerDisplay,
+                            key: const ValueKey('dashboard_active_shift_timer'),
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 28,
+                              fontWeight: FontWeight.w800,
+                              letterSpacing: -0.6,
+                              height: 1.08,
+                              color: Color(0xFF0F172A),
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const SizedBox(width: 12),
+                    _buildSummaryStat(
+                      label: 'DURATION',
+                      value: hrProvider.dashboardDurationDisplay,
+                      statusPillText: hasActiveBreak ? 'PAUSED' : null,
+                      crossAxisAlignment: CrossAxisAlignment.end,
+                    ),
+                  ],
                 ),
-                Expanded(
-                  child: _buildSummaryStat(
-                    label: 'WORK MODE',
-                    value: hrProvider.dashboardWorkModeDisplay,
-                  ),
+                const Divider(
+                  height: 22,
+                  thickness: 1,
+                  color: AppTheme.innerTileBorder,
                 ),
-                Expanded(
-                  child: _buildSummaryStat(
-                    label: 'DURATION',
-                    value: hrProvider.dashboardDurationDisplay,
-                  ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildSummaryStat(
+                        label: 'CHECK-IN',
+                        value: hrProvider.dashboardCheckInDisplay,
+                      ),
+                    ),
+                    Expanded(
+                      child: _buildSummaryStat(
+                        label: 'WORK MODE',
+                        value: hrProvider.dashboardWorkModeDisplay,
+                      ),
+                    ),
+                  ],
                 ),
               ],
             ),
           ),
+          if (hasActiveBreak ||
+              hrProvider.dashboardShiftStatusCode == 'CHECKED_IN') ...[
+            const SizedBox(height: 12),
+            _buildBreakStatusBar(
+              hrProvider,
+              hasActiveBreak: hasActiveBreak,
+            ),
+          ],
           const SizedBox(height: 16),
           Column(
             children: [
@@ -332,12 +404,198 @@ class DashboardActionPanels extends StatelessWidget {
     );
   }
 
+  Widget _buildShiftLiveStatusIndicator(
+    String statusCode, {
+    required bool hasActiveBreak,
+  }) {
+    final Color dotColor;
+    final String text;
+    if (hasActiveBreak || statusCode == 'ON_BREAK') {
+      dotColor = const Color(0xFFD97706);
+      text = 'BREAK PAUSED • ON BREAK';
+    } else if (statusCode == 'CHECKED_IN') {
+      dotColor = const Color(0xFF10B981);
+      text = 'ACTIVE SHIFT • CHECKED IN';
+    } else if (statusCode == 'CHECKED_OUT') {
+      dotColor = const Color(0xFF475569);
+      text = 'SHIFT ENDED • CHECKED OUT';
+    } else {
+      dotColor = const Color(0xFF94A3B8);
+      text = 'SHIFT INACTIVE • READY';
+    }
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          width: 7,
+          height: 7,
+          decoration: BoxDecoration(
+            color: dotColor,
+            shape: BoxShape.circle,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Flexible(
+          child: Text(
+            text,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              fontFamily: 'Plus Jakarta Sans',
+              fontSize: 10.5,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.4,
+              color: dotColor,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildBreakStatusBar(
+    HRProvider hrProvider, {
+    required bool hasActiveBreak,
+  }) {
+    final breakLabel = hrProvider.activeBreakLabel;
+    final startDisplay = hrProvider.activeBreakStartDisplay;
+    final elapsedDisplay = hrProvider.activeBreakElapsedDisplay;
+    final subtitle = startDisplay != null
+        ? '$breakLabel • Started $startDisplay'
+        : breakLabel;
+
+    return Container(
+      key: ValueKey(
+        hasActiveBreak
+            ? 'dashboard_active_break_banner'
+            : 'dashboard_break_summary_bar',
+      ),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFFBEB),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFFDE68A)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(
+            children: [
+              const Icon(
+                Icons.coffee_outlined,
+                size: 15,
+                color: Color(0xFFC2410C),
+              ),
+              const SizedBox(width: 7),
+              Expanded(
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      'Break: ${hrProvider.activeBreakTimerDisplay}',
+                      style: const TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 12,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFC2410C),
+                        fontFeatures: [FontFeature.tabularFigures()],
+                      ),
+                    ),
+                    if (hasActiveBreak)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: const Color(0xFFFEF3C7),
+                          borderRadius: BorderRadius.circular(8),
+                        ),
+                        child: const Text(
+                          'Break in Progress',
+                          style: TextStyle(
+                            fontFamily: 'Plus Jakarta Sans',
+                            fontSize: 10,
+                            fontWeight: FontWeight.w700,
+                            color: Color(0xFFD97706),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                hrProvider.breakRemainingStatusDisplay,
+                key: const ValueKey('dashboard_break_remaining_label'),
+                style: TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 11.5,
+                  fontWeight: FontWeight.w600,
+                  color: hrProvider.breakRemainingStatusDisplay
+                          .startsWith('Overtime:')
+                      ? const Color(0xFFDC2626)
+                      : const Color(0xFFD97706),
+                ),
+              ),
+            ],
+          ),
+          if (hasActiveBreak) ...[
+            const SizedBox(height: 6),
+            Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    subtitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      fontSize: 11,
+                      fontWeight: FontWeight.w500,
+                      color: Color(0xFFB45309),
+                    ),
+                  ),
+                ),
+                if (elapsedDisplay.isNotEmpty) ...[
+                  const SizedBox(width: 8),
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFEF3C7),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Text(
+                      'Break: $elapsedDisplay',
+                      style: const TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
+                        fontSize: 10,
+                        fontWeight: FontWeight.w700,
+                        color: Color(0xFFD97706),
+                      ),
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
   Widget _buildSummaryStat({
     required String label,
     required String value,
+    String? statusPillText,
+    CrossAxisAlignment crossAxisAlignment = CrossAxisAlignment.start,
   }) {
     return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
+      crossAxisAlignment: crossAxisAlignment,
       mainAxisSize: MainAxisSize.min,
       children: [
         Text(
@@ -351,16 +609,45 @@ class DashboardActionPanels extends StatelessWidget {
           ),
         ),
         const SizedBox(height: 5),
-        Text(
-          value,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: const TextStyle(
-            fontFamily: 'Plus Jakarta Sans',
-            fontSize: 13.5,
-            fontWeight: FontWeight.w700,
-            color: Color(0xFF0F172A),
-          ),
+        Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Flexible(
+              child: Text(
+                value,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontFamily: 'Plus Jakarta Sans',
+                  fontSize: 13.5,
+                  fontWeight: FontWeight.w700,
+                  color: Color(0xFF0F172A),
+                ),
+              ),
+            ),
+            if (statusPillText != null) ...[
+              const SizedBox(width: 6),
+              Container(
+                key: const ValueKey('dashboard_duration_paused_badge'),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFFEF3C7),
+                  borderRadius: BorderRadius.circular(6),
+                ),
+                child: Text(
+                  statusPillText,
+                  style: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 9,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 0.3,
+                    color: Color(0xFFD97706),
+                  ),
+                ),
+              ),
+            ],
+          ],
         ),
       ],
     );
@@ -372,8 +659,32 @@ class DashboardActionPanels extends StatelessWidget {
     bool stretchVertical = false,
     bool stackTiles = false,
   }) {
-    final sick = hrProvider.dashboardSickLeaveBalance;
-    final casual = hrProvider.dashboardCasualLeaveBalance;
+    final isOrgWide = hrProvider.dashboardLeaveUsageIsOrgWide;
+    final displayItems = isOrgWide
+        ? hrProvider.dashboardOrgLeaveUsageItems
+            .map(
+              (e) => (
+                label: e.label,
+                dotColor: e.dotColor,
+                primaryCount: e.employeesCount as num,
+                primaryUnitLabel:
+                    e.employeesCount == 1 ? ' Employee' : ' Employees',
+                used: e.usedDays,
+              ),
+            )
+            .toList()
+        : hrProvider.dashboardLeaveBalanceItems
+            .map(
+              (e) => (
+                label: e.label,
+                dotColor: e.dotColor,
+                primaryCount: e.available,
+                primaryUnitLabel: ' Available',
+                used: e.used,
+              ),
+            )
+            .toList();
+    final approvedLeave = hrProvider.dashboardLatestSelfApprovedLeave;
 
     return Container(
       padding: const EdgeInsets.all(22),
@@ -419,7 +730,9 @@ class DashboardActionPanels extends StatelessWidget {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      'Annual Leave Quota • ${hrProvider.dashboardLeaveQuotaYear}',
+                      isOrgWide
+                          ? 'Team Leave Usage • ${hrProvider.dashboardLeaveQuotaYear}'
+                          : 'Annual Leave Quota • ${hrProvider.dashboardLeaveQuotaYear}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: const TextStyle(
@@ -486,50 +799,168 @@ class DashboardActionPanels extends StatelessWidget {
               ),
             ),
           ],
-          if (!stretchVertical) const SizedBox(height: 28),
+          if (approvedLeave != null) ...[
+            const SizedBox(height: 16),
+            _buildLeaveApprovedBanner(approvedLeave),
+          ] else if (!stretchVertical)
+            const SizedBox(height: 24)
+          else
+            const SizedBox(height: 16),
           if (stackTiles)
             Column(
               children: [
-                _buildBalanceTile(
-                  title: 'Sick Leave',
-                  dotColor: const Color(0xFF10B981),
-                  available: sick.available,
-                  used: sick.used,
-                ),
-                const SizedBox(height: 12),
-                _buildBalanceTile(
-                  title: 'Paid / Casual Leave',
-                  dotColor: const Color(0xFF6366F1),
-                  available: casual.available,
-                  used: casual.used,
-                ),
+                for (int i = 0; i < displayItems.length; i++) ...[
+                  if (i > 0) const SizedBox(height: 12),
+                  _buildBalanceTile(
+                    title: displayItems[i].label,
+                    dotColor: displayItems[i].dotColor,
+                    primaryCount: displayItems[i].primaryCount,
+                    primaryUnitLabel: displayItems[i].primaryUnitLabel,
+                    used: displayItems[i].used,
+                  ),
+                ],
               ],
             )
           else
-            Row(
+            Column(
               children: [
-                Expanded(
-                  child: _buildBalanceTile(
-                    title: 'Sick Leave',
-                    dotColor: const Color(0xFF10B981),
-                    available: sick.available,
-                    used: sick.used,
+                for (int i = 0; i < displayItems.length; i += 2) ...[
+                  if (i > 0) const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _buildBalanceTile(
+                          title: displayItems[i].label,
+                          dotColor: displayItems[i].dotColor,
+                          primaryCount: displayItems[i].primaryCount,
+                          primaryUnitLabel: displayItems[i].primaryUnitLabel,
+                          used: displayItems[i].used,
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Expanded(
+                        child: i + 1 < displayItems.length
+                            ? _buildBalanceTile(
+                                title: displayItems[i + 1].label,
+                                dotColor: displayItems[i + 1].dotColor,
+                                primaryCount:
+                                    displayItems[i + 1].primaryCount,
+                                primaryUnitLabel:
+                                    displayItems[i + 1].primaryUnitLabel,
+                                used: displayItems[i + 1].used,
+                              )
+                            : const SizedBox.shrink(),
+                      ),
+                    ],
                   ),
-                ),
-                const SizedBox(width: 12),
-                Expanded(
-                  child: _buildBalanceTile(
-                    title: 'Paid / Casual Leave',
-                    dotColor: const Color(0xFF6366F1),
-                    available: casual.available,
-                    used: casual.used,
-                  ),
-                ),
+                ],
               ],
             ),
         ],
       ),
     );
+  }
+
+  Widget _buildLeaveApprovedBanner(LeaveRequest leave) {
+    final dateText = _formatShortLeaveDateRange(leave);
+    final typeLabel = leave.leaveType.trim().isNotEmpty
+        ? leave.leaveType.trim()
+        : 'Leave';
+
+    return Container(
+      key: const ValueKey('dashboard_leave_status_banner'),
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFECFDF5),
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFA7F3D0)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.85),
+              shape: BoxShape.circle,
+            ),
+            child: const Center(
+              child: Icon(
+                Icons.check_circle_outline_rounded,
+                size: 18,
+                color: Color(0xFF10B981),
+              ),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text(
+                  'Leave Request Approved',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                    color: Color(0xFF065F46),
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  'Your $typeLabel for $dateText has been approved by HR.',
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: Color(0xFF047857),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 10),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 11, vertical: 5),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(color: const Color(0xFFA7F3D0)),
+            ),
+            child: const Text(
+              'Approved',
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 10.5,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFF10B981),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  String _formatShortLeaveDateRange(LeaveRequest leave) {
+    const months = [
+      'Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun',
+      'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec',
+    ];
+    String fmt(String raw) {
+      final dt = DateTime.tryParse(raw.split('T').first);
+      if (dt == null) return raw;
+      return '${dt.day.toString().padLeft(2, '0')} ${months[dt.month - 1]}';
+    }
+
+    final from = fmt(leave.fromDate);
+    final to = fmt(leave.toDate);
+    if (leave.toDate.trim().isEmpty || from == to) return from;
+    return '$from – $to';
   }
 
   String _formatLeaveCount(num val) =>
@@ -538,15 +969,17 @@ class DashboardActionPanels extends StatelessWidget {
   Widget _buildBalanceTile({
     required String title,
     required Color dotColor,
-    required num available,
+    required num primaryCount,
+    required String primaryUnitLabel,
     required num used,
   }) {
     return Container(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
+      decoration: AppTheme.cardDecoration(
         color: const Color(0xFFFAFAFC),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFF1F5F9)),
+        radius: 14,
+        borderColor: AppTheme.innerTileBorder,
+        shadows: AppTheme.subtleCardShadows,
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -593,7 +1026,7 @@ class DashboardActionPanels extends StatelessWidget {
                     TextSpan(
                       children: [
                         TextSpan(
-                          text: _formatLeaveCount(available),
+                          text: _formatLeaveCount(primaryCount),
                           style: const TextStyle(
                             fontFamily: 'Plus Jakarta Sans',
                             fontSize: 24,
@@ -602,9 +1035,9 @@ class DashboardActionPanels extends StatelessWidget {
                             height: 1.0,
                           ),
                         ),
-                        const TextSpan(
-                          text: ' Available',
-                          style: TextStyle(
+                        TextSpan(
+                          text: primaryUnitLabel,
+                          style: const TextStyle(
                             fontFamily: 'Plus Jakarta Sans',
                             fontSize: 11,
                             fontWeight: FontWeight.w500,

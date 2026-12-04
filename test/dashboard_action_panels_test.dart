@@ -869,5 +869,659 @@ void main() {
           find.byKey(const ValueKey('dashboard_checkin_btn')));
       expect(checkInButton.onPressed, isNull);
     });
+
+    testWidgets(
+        'Starting a break pauses active duration, shows Break in Progress details, and End Break resumes net duration',
+        (tester) async {
+      tester.view.physicalSize = const Size(1440, 1100);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      // Check-in at 10:38 AM IST (05:08 UTC), Break start at 12:33 PM IST (07:03 UTC) -> 1h 55m worked
+      const checkInIso = '2026-12-04T05:08:00.000Z';
+      const breakStartIso = '2026-12-04T07:03:00.000Z';
+      var simulatedNowUtc = DateTime.utc(2026, 12, 4, 7, 3, 0);
+
+      Map<String, dynamic> shiftSummary = {
+        'shiftWindow': '09:00 - 18:00',
+        'shiftStatus': 'CHECKED_IN',
+        'shiftStatusLabel': 'Checked In',
+        'checkedIn': true,
+        'checkedOut': false,
+        'onBreak': false,
+        'activeBreak': null,
+        'totalBreakMinutes': 0,
+        'checkInTime': checkInIso,
+        'workMode': 'In-Office',
+        'duration': '01h 55m',
+        'durationMinutes': 115,
+      };
+
+      ApiService.setTokens(accessToken: 'jwt_break_pause', role: 'HR');
+      ApiService.client = MockClient((request) async {
+        final path = request.url.path;
+        if (path == '/api/hr/attendance/shift-status' ||
+            path == '/api/hr/attendance/today') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                ...shiftSummary,
+                'shiftSummary': shiftSummary,
+              }
+            }),
+            200,
+          );
+        }
+        if (path == '/api/hr/attendance/break-start') {
+          shiftSummary = {
+            'shiftWindow': '09:00 - 18:00',
+            'shiftStatus': 'ON_BREAK',
+            'shiftStatusLabel': 'On Break',
+            'checkedIn': true,
+            'checkedOut': false,
+            'onBreak': true,
+            'activeBreak': {
+              'breakId': 'brk_tea_1',
+              'breakType': 'tea_break_1',
+              'startTime': breakStartIso,
+            },
+            'totalBreakMinutes': 0,
+            'checkInTime': checkInIso,
+            'workMode': 'In-Office',
+            'duration': '01h 55m',
+            'durationMinutes': 115,
+          };
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                ...shiftSummary,
+                'shiftSummary': shiftSummary,
+              }
+            }),
+            200,
+          );
+        }
+        if (path == '/api/hr/attendance/break-end') {
+          shiftSummary = {
+            'shiftWindow': '09:00 - 18:00',
+            'shiftStatus': 'CHECKED_IN',
+            'shiftStatusLabel': 'Checked In',
+            'checkedIn': true,
+            'checkedOut': false,
+            'onBreak': false,
+            'activeBreak': null,
+            'totalBreakMinutes': 15,
+            'checkInTime': checkInIso,
+            'workMode': 'In-Office',
+            'duration': '01h 55m',
+            'durationMinutes': 115,
+          };
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                ...shiftSummary,
+                'shiftSummary': shiftSummary,
+              }
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'success': true, 'data': []}), 200);
+      });
+
+      final provider = HRProvider();
+      provider.shiftNowProvider = () => simulatedNowUtc;
+      provider.setCurrentUserForTesting(_createHrAdmin());
+      provider.hasLoadedApiDashboard = true;
+      provider.hasLoadedShiftStatus = true;
+      provider.apiShiftSummary = Map<String, dynamic>.from(shiftSummary);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(fontFamily: 'Plus Jakarta Sans'),
+          home: Scaffold(
+            body: ChangeNotifierProvider<HRProvider>.value(
+              value: provider,
+              child: const SingleChildScrollView(
+                padding: EdgeInsets.all(16),
+                child: DashboardActionPanels(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.text('10:38 AM'), findsOneWidget);
+      expect(find.text('01h 55m'), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard_active_break_banner')),
+          findsNothing);
+
+      // Start Tea Break 1 at 12:33 PM IST
+      await tester.ensureVisible(
+          find.byKey(const ValueKey('dashboard_break_btn')));
+      await tester.tap(find.byKey(const ValueKey('dashboard_break_btn')));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Tea Break 1'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('ON BREAK'), findsOneWidget);
+      expect(find.text('BREAK PAUSED • ON BREAK'), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard_duration_paused_badge')),
+          findsOneWidget);
+      expect(find.text('PAUSED'), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard_active_break_banner')),
+          findsOneWidget);
+      expect(find.text('Break in Progress'), findsOneWidget);
+      expect(find.text('Tea Break 1 • Started 12:33 PM'), findsOneWidget);
+      expect(find.text('Remaining: 15m'), findsOneWidget);
+      expect(find.text('01:55:00'), findsOneWidget);
+      expect(find.text('01h 55m'), findsOneWidget);
+      expect(find.text('End Break'), findsOneWidget);
+
+      // Advance clock 15 minutes during break -> active HH:MM:SS timer & duration MUST stay paused at 01:55:00 / 01h 55m
+      simulatedNowUtc = DateTime.utc(2026, 12, 4, 7, 18, 0);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('01:55:00'), findsOneWidget);
+      expect(find.text('01h 55m'), findsOneWidget);
+      expect(find.text('Break: 00:15:00'), findsOneWidget);
+      expect(find.text('Remaining: 0m'), findsOneWidget);
+      expect(find.text('Break: 15m'), findsOneWidget);
+
+      // Tap End Break -> resumes at 01:55:00 / 01h 55m (excluding 15m break) and ticks forward smoothly
+      await tester.tap(find.byKey(const ValueKey('dashboard_break_btn')));
+      await tester.pumpAndSettle();
+
+      expect(find.text('CHECKED IN'), findsOneWidget);
+      expect(find.text('ACTIVE SHIFT • CHECKED IN'), findsOneWidget);
+      expect(find.text('Lunch / Tea Break'), findsOneWidget);
+      expect(find.byKey(const ValueKey('dashboard_duration_paused_badge')),
+          findsNothing);
+      expect(find.byKey(const ValueKey('dashboard_active_break_banner')),
+          findsNothing);
+      expect(find.byKey(const ValueKey('dashboard_break_summary_bar')),
+          findsOneWidget);
+      expect(find.text('01:55:00'), findsOneWidget);
+      expect(find.text('01h 55m'), findsOneWidget);
+      expect(find.text('Break: 00:15:00'), findsOneWidget);
+      expect(find.text('Tea: 15m • Lunch: 30m'), findsOneWidget);
+
+      // Advance 5 more active minutes and 12 seconds -> net active timer becomes 02:00:12 / 02h 00m
+      simulatedNowUtc = DateTime.utc(2026, 12, 4, 7, 23, 12);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('02:00:12'), findsOneWidget);
+      expect(find.text('02h 00m'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Right card renders real multi-type leave balance grid and real approved leave banner without dummy data',
+        (tester) async {
+      tester.view.physicalSize = const Size(1440, 1100);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      final provider = HRProvider();
+      provider.setCurrentUserForTesting(_createHrAdmin());
+      provider.hasLoadedApiDashboard = true;
+      provider.hasLoadedLeaveBalance = true;
+      provider.apiLeaveBalanceData = {
+        'year': 2026,
+        'balances': {
+          'SICK': {'available': 12, 'used': 0},
+          'CASUAL': {'available': 11, 'used': 1},
+          'ANNUAL': {'available': 10, 'used': 2},
+        },
+        'leaveTypes': [
+          {'key': 'SICK', 'label': 'Sick Leave', 'available': 12, 'used': 0},
+          {
+            'key': 'CASUAL',
+            'label': 'Paid / Casual Leave',
+            'available': 11,
+            'used': 1,
+          },
+          {
+            'key': 'ANNUAL',
+            'label': 'Earned Leave',
+            'available': 10,
+            'used': 2,
+          },
+        ],
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(fontFamily: 'Plus Jakarta Sans'),
+          home: Scaffold(
+            body: ChangeNotifierProvider<HRProvider>.value(
+              value: provider,
+              child: const SingleChildScrollView(
+                padding: EdgeInsets.all(16),
+                child: DashboardActionPanels(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(tester.takeException(), isNull);
+      expect(find.byKey(const ValueKey('dashboard_leave_status_banner')),
+          findsNothing);
+      expect(find.text('Sick Leave'), findsOneWidget);
+      expect(find.textContaining('12 Available'), findsOneWidget);
+      expect(find.text('Paid / Casual Leave'), findsOneWidget);
+      expect(find.textContaining('11 Available'), findsOneWidget);
+      expect(find.text('Earned Leave'), findsOneWidget);
+      expect(find.textContaining('10 Available'), findsOneWidget);
+
+      // Adding a real approved leave request for the user surfaces the real status banner
+      provider.apiLeaveRecords = [
+        LeaveRequest(
+          id: 'lr_real_1',
+          staffId: 'emp_hr_1',
+          employeeName: 'Super Admin',
+          leaveType: 'Casual Leave',
+          fromDate: '2026-12-10',
+          toDate: '2026-12-10',
+          reason: 'Family event',
+          status: 'Approved',
+        ),
+      ];
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(fontFamily: 'Plus Jakarta Sans'),
+          home: Scaffold(
+            body: ChangeNotifierProvider<HRProvider>.value(
+              value: provider,
+              child: const SingleChildScrollView(
+                padding: EdgeInsets.all(16),
+                child: DashboardActionPanels(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(find.byKey(const ValueKey('dashboard_leave_status_banner')),
+          findsOneWidget);
+      expect(find.text('Leave Request Approved'), findsOneWidget);
+      expect(
+        find.text(
+            'Your Casual Leave for 10 Dec has been approved by HR.'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets(
+        'Lunch Break enforces 30m allowance and Tea Break enforces 15m allowance with Overtime tracking',
+        (tester) async {
+      tester.view.physicalSize = const Size(1440, 1100);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      // Prior 13m Tea Break completed earlier today; Lunch Break started at 03:16 PM IST (09:46 UTC)
+      const checkInIso = '2026-12-04T05:08:00.000Z';
+      const lunchStartIso = '2026-12-04T09:46:00.000Z';
+      var simulatedNowUtc = DateTime.utc(2026, 12, 4, 9, 47, 0); // 1m into lunch
+
+      final provider = HRProvider();
+      provider.shiftNowProvider = () => simulatedNowUtc;
+      provider.setCurrentUserForTesting(_createHrAdmin());
+      provider.hasLoadedApiDashboard = true;
+      provider.hasLoadedShiftStatus = true;
+      provider.apiShiftSummary = {
+        'shiftWindow': '09:00 - 18:00',
+        'shiftStatus': 'ON_BREAK',
+        'shiftStatusLabel': 'On Break',
+        'checkedIn': true,
+        'checkedOut': false,
+        'onBreak': true,
+        'activeBreak': {
+          'breakId': 'brk_lunch_1',
+          'breakType': 'lunch',
+          'startTime': lunchStartIso,
+        },
+        'totalBreakMinutes': 13,
+        'checkInTime': checkInIso,
+        'workMode': 'In-Office',
+        'duration': '04h 25m',
+        'durationMinutes': 265,
+      };
+
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(fontFamily: 'Plus Jakarta Sans'),
+          home: Scaffold(
+            body: ChangeNotifierProvider<HRProvider>.value(
+              value: provider,
+              child: const SingleChildScrollView(
+                padding: EdgeInsets.all(16),
+                child: DashboardActionPanels(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      // Active lunch timer shows 00:01:00 and Remaining: 29m (30m lunch - 1m, NOT pooled 60m - 14m = 46m)
+      expect(find.text('Break: 00:01:00'), findsOneWidget);
+      expect(find.text('Remaining: 29m'), findsOneWidget);
+      expect(find.text('Remaining: 46m'), findsNothing);
+      expect(find.text('Lunch Break • Started 03:16 PM'), findsOneWidget);
+
+      // Exceeding 30m Lunch Break -> shows Overtime: 5m at 35m elapsed
+      simulatedNowUtc = DateTime.utc(2026, 12, 4, 10, 21, 0);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Break: 00:35:00'), findsOneWidget);
+      expect(find.text('Overtime: 5m'), findsOneWidget);
+
+      // Tea Break 2 enforces 15m allowance -> Overtime: 3m at 18m elapsed
+      const tea2StartIso = '2026-12-04T11:00:00.000Z';
+      simulatedNowUtc = DateTime.utc(2026, 12, 4, 11, 10, 0);
+      provider.apiShiftSummary = {
+        'shiftWindow': '09:00 - 18:00',
+        'shiftStatus': 'ON_BREAK',
+        'shiftStatusLabel': 'On Break',
+        'checkedIn': true,
+        'checkedOut': false,
+        'onBreak': true,
+        'activeBreak': {
+          'breakId': 'brk_tea_2',
+          'breakType': 'tea_break_2',
+          'startTime': tea2StartIso,
+        },
+        'totalBreakMinutes': 48,
+        'checkInTime': checkInIso,
+        'workMode': 'In-Office',
+        'duration': '05h 04m',
+        'durationMinutes': 304,
+      };
+      await tester.pumpWidget(
+        MaterialApp(
+          theme: ThemeData(fontFamily: 'Plus Jakarta Sans'),
+          home: Scaffold(
+            body: ChangeNotifierProvider<HRProvider>.value(
+              value: provider,
+              child: const SingleChildScrollView(
+                padding: EdgeInsets.all(16),
+                child: DashboardActionPanels(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+      expect(find.text('Break: 00:10:00'), findsOneWidget);
+      expect(find.text('Remaining: 5m'), findsOneWidget);
+
+      simulatedNowUtc = DateTime.utc(2026, 12, 4, 11, 18, 0);
+      await tester.pump(const Duration(seconds: 1));
+      expect(find.text('Break: 00:18:00'), findsOneWidget);
+      expect(find.text('Overtime: 3m'), findsOneWidget);
+    });
+
+    testWidgets(
+        'HR Dashboard Leave Balance & Quick Request displays 4 distinct leave categories with dynamic org counts and updates live',
+        (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        ApiService.clearTokens();
+        ApiService.client = http.Client();
+      });
+
+      bool approvedOnce = false;
+      ApiService.setTokens(accessToken: 'test_jwt_org_leave', role: 'HR');
+      ApiService.client = MockClient((request) async {
+        final path = request.url.path;
+        if (path == '/api/hr/leaves/balance' || path == '/api/hr/leave-balance') {
+          final sickEmp = approvedOnce ? 3 : 2;
+          final sickDays = approvedOnce ? 4.5 : 3;
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'year': 2026,
+                'balances': {
+                  'SICK': {'available': 12, 'used': 0},
+                  'CASUAL': {'available': 12, 'used': 0},
+                  'MEDICAL': {'available': 12, 'used': 0},
+                  'ANNUAL': {'available': 12, 'used': 0},
+                },
+                'organizationUsage': {
+                  'year': 2026,
+                  'byType': {
+                    'SICK': {
+                      'key': 'SICK',
+                      'label': 'Sick Leave',
+                      'employeesCount': sickEmp,
+                      'usedDays': sickDays,
+                    },
+                    'CASUAL': {
+                      'key': 'CASUAL',
+                      'label': 'Paid / Casual Leave',
+                      'employeesCount': 1,
+                      'usedDays': 1.5,
+                    },
+                    'MEDICAL': {
+                      'key': 'MEDICAL',
+                      'label': 'Medical Leave',
+                      'employeesCount': 2,
+                      'usedDays': 2.5,
+                    },
+                    'ANNUAL': {
+                      'key': 'ANNUAL',
+                      'label': 'Earned / Annual Leave',
+                      'employeesCount': 0,
+                      'usedDays': 0,
+                    },
+                  },
+                },
+              },
+            }),
+            200,
+          );
+        }
+        if (path.contains('/api/hr/leaves/') && path.endsWith('/approve')) {
+          approvedOnce = true;
+          return http.Response(jsonEncode({'success': true, 'data': {}}), 200);
+        }
+        if (path == '/api/hr/leaves') {
+          return http.Response(
+            jsonEncode({'success': true, 'data': []}),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'success': true, 'data': {}}), 200);
+      });
+
+      final provider = HRProvider();
+      provider.setCurrentUserForTesting(_createHrAdmin());
+      provider.hasLoadedApiDashboard = true;
+      provider.apiDashboardMetrics = {'totalEmployees': 5};
+      await provider.loadLeaveBalance();
+
+      await tester.pumpWidget(wrapDashboard(provider));
+      await tester.pump();
+
+      expect(find.text('Team Leave Usage • 2026'), findsOneWidget);
+      expect(find.text('Sick Leave'), findsOneWidget);
+      expect(find.text('Paid / Casual Leave'), findsOneWidget);
+      expect(find.text('Medical Leave'), findsOneWidget);
+      expect(find.text('Earned / Annual Leave'), findsOneWidget);
+
+      expect(find.textContaining('2 Employees', findRichText: true), findsNWidgets(2));
+      expect(find.text('Used: 3'), findsOneWidget);
+      expect(find.textContaining('1 Employee', findRichText: true), findsOneWidget);
+      expect(find.text('Used: 1.5'), findsOneWidget);
+      expect(find.text('Used: 2.5'), findsOneWidget);
+      expect(find.textContaining('0 Employees', findRichText: true), findsOneWidget);
+      expect(find.text('Used: 0'), findsOneWidget);
+
+      // Simulate approving a Sick Leave request and verify dynamic refresh updates SICK count
+      await provider.approveLeave('lv_pending_1');
+      await tester.pump(const Duration(milliseconds: 100));
+
+      expect(find.textContaining('3 Employees', findRichText: true), findsOneWidget);
+      expect(find.text('Used: 4.5'), findsOneWidget);
+      expect(find.text('Used: 2.5'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Staff personal Leave Balance mode keeps Medical Leave separate from Sick Leave alongside Casual & Earned',
+        (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      final provider = HRProvider();
+      provider.setCurrentUserForTesting(
+        Staff(
+          id: 'u_staff_1',
+          employeeId: 'TECH001',
+          name: 'Tech Staff',
+          email: 'tech@company.com',
+          phoneNumber: '+919876543211',
+          department: 'Tech',
+          role: 'staff',
+          joinDate: '2024-01-01',
+          status: 'active',
+          onLeaveToday: false,
+          workMode: 'Office',
+        ),
+      );
+      provider.apiLeaveBalanceData = {
+        'year': 2026,
+        'balances': {
+          'SICK': {'available': 10, 'used': 2},
+          'CASUAL': {'available': 11, 'used': 1},
+          'MEDICAL': {'available': 9, 'used': 3},
+          'ANNUAL': {'available': 12, 'used': 0},
+        },
+        'leaveTypes': [
+          {'key': 'SICK', 'label': 'Sick Leave', 'available': 10, 'used': 2},
+          {
+            'key': 'CASUAL',
+            'label': 'Paid / Casual Leave',
+            'available': 11,
+            'used': 1,
+          },
+          {'key': 'MEDICAL', 'label': 'Medical Leave', 'available': 9, 'used': 3},
+          {
+            'key': 'ANNUAL',
+            'label': 'Earned / Annual Leave',
+            'available': 12,
+            'used': 0,
+          },
+        ],
+      };
+
+      await tester.pumpWidget(wrapDashboard(provider));
+      await tester.pump();
+
+      expect(find.text('Annual Leave Quota • 2026'), findsOneWidget);
+      expect(find.text('Sick Leave'), findsOneWidget);
+      expect(find.text('Paid / Casual Leave'), findsOneWidget);
+      expect(find.text('Medical Leave'), findsOneWidget);
+      expect(find.text('Earned / Annual Leave'), findsOneWidget);
+
+      expect(find.textContaining('10 Available', findRichText: true), findsOneWidget);
+      expect(find.text('Used: 2'), findsOneWidget);
+      expect(find.textContaining('9 Available', findRichText: true), findsOneWidget);
+      expect(find.text('Used: 3'), findsOneWidget);
+    });
+
+    testWidgets(
+        'HR Dashboard fallback org aggregation computes distinct employees & half-days across all 4 leave types from live leave records',
+        (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        ApiService.clearTokens();
+      });
+
+      final currentYear =
+          DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30)).year;
+      ApiService.setTokens(accessToken: 'test_jwt_hr_fallback', role: 'HR');
+
+      final provider = HRProvider();
+      provider.setCurrentUserForTesting(_createHrAdmin());
+      provider.hasLoadedApiDashboard = true;
+      provider.hasLoadedApiLeaves = true;
+      provider.apiLeaveRecords = [
+        LeaveRequest(
+          id: 'l_s1',
+          staffId: 'EMP001',
+          employeeName: 'Alice',
+          leaveType: 'SICK',
+          fromDate: '$currentYear-01-10',
+          toDate: '$currentYear-01-10',
+          durationType: 'FULL_DAY',
+          totalDays: 1,
+          reason: 'Cold',
+          status: 'Approved',
+        ),
+        LeaveRequest(
+          id: 'l_m1',
+          staffId: 'EMP002',
+          employeeName: 'Bob',
+          leaveType: 'MEDICAL',
+          fromDate: '$currentYear-02-05',
+          toDate: '$currentYear-02-05',
+          durationType: 'HALF_DAY',
+          totalDays: 0.5,
+          reason: 'Medical scan',
+          status: 'Approved',
+        ),
+        LeaveRequest(
+          id: 'l_e1',
+          staffId: 'EMP003',
+          employeeName: 'Carol',
+          leaveType: 'Earned Leave',
+          fromDate: '$currentYear-03-01',
+          toDate: '$currentYear-03-03',
+          durationType: 'FULL_DAY',
+          totalDays: 3,
+          reason: 'Family trip',
+          status: 'Approved',
+        ),
+        LeaveRequest(
+          id: 'l_e2_pending',
+          staffId: 'EMP004',
+          employeeName: 'Dave',
+          leaveType: 'ANNUAL',
+          fromDate: '$currentYear-03-10',
+          toDate: '$currentYear-03-10',
+          durationType: 'FULL_DAY',
+          totalDays: 1,
+          reason: 'Pending only',
+          status: 'Pending',
+        ),
+      ];
+
+      await tester.pumpWidget(wrapDashboard(provider));
+      await tester.pump();
+
+      expect(find.text('Team Leave Usage • $currentYear'), findsOneWidget);
+      expect(find.text('Sick Leave'), findsOneWidget);
+      expect(find.text('Paid / Casual Leave'), findsOneWidget);
+      expect(find.text('Medical Leave'), findsOneWidget);
+      expect(find.text('Earned / Annual Leave'), findsOneWidget);
+
+      // 3 types each have 1 employee (SICK=1d, MEDICAL=0.5d, ANNUAL=3d; CASUAL=0 employees / 0 used; pending ignored)
+      expect(find.textContaining('1 Employee', findRichText: true), findsNWidgets(3));
+      expect(find.textContaining('0 Employees', findRichText: true), findsOneWidget);
+      expect(find.text('Used: 1'), findsOneWidget);
+      expect(find.text('Used: 0.5'), findsOneWidget);
+      expect(find.text('Used: 3'), findsOneWidget);
+      expect(find.text('Used: 0'), findsOneWidget);
+    });
   });
 }

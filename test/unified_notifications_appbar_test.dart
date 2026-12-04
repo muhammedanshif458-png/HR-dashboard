@@ -7,6 +7,7 @@ import 'package:provider/provider.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:ly_hr_dashboard_flutter/providers/hr_provider.dart';
 import 'package:ly_hr_dashboard_flutter/services/api_service.dart';
+import 'package:ly_hr_dashboard_flutter/services/chat_socket_service.dart';
 import 'package:ly_hr_dashboard_flutter/models/staff.dart';
 import 'package:ly_hr_dashboard_flutter/models/hr_models.dart';
 import 'package:ly_hr_dashboard_flutter/models/birthday_item.dart';
@@ -760,6 +761,109 @@ void main() {
       await provider.loadConflicts(page: 1);
       await tester.pumpAndSettle();
       expect(provider.unreadNotificationsCount, 6);
+    });
+
+    testWidgets(
+        'Break overtime Socket.IO & /api/hr/notifications deduplicate cleanly and surface in Header bell & NotificationsView',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1280, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        ChatSocketService().isTestMode = false;
+      });
+
+      ChatSocketService().isTestMode = true;
+      bool markedReadOnServer = false;
+      String? markedId;
+      ApiService.setTokens(accessToken: 'jwt_hr_notif_test', role: 'HR');
+
+      final sampleBreakOvertime = {
+        'id': 'notif_brk_1',
+        'dedupeKey': 'break_overtime:att_1:brk_1',
+        'type': 'BREAK_OVERTIME',
+        'category': 'attendance',
+        'title': 'Break Overtime Alert: Ravi Verma',
+        'message': 'Tea Break 1 exceeded 15m allowance (18m taken — 3m overtime)',
+        'employeeId': 'TECH201',
+        'employeeName': 'Ravi Verma',
+        'breakType': 'tea_break_1',
+        'breakLabel': 'Tea Break 1',
+        'allowedMinutes': 15,
+        'actualMinutes': 18,
+        'overtimeMinutes': 3,
+        'triggeredAt': '2026-12-04T10:30:00.000Z',
+        'routeTarget': 'attendance',
+        'isRead': false,
+        'metadata': {
+          'attendanceId': 'att_1',
+          'breakId': 'brk_1',
+          'breakLabel': 'Tea Break 1',
+          'allowedMinutes': 15,
+          'actualMinutes': 18,
+          'overtimeMinutes': 3,
+        },
+      };
+
+      ApiService.client = MockClient((request) async {
+        final path = request.url.path;
+        if (path == '/api/hr/notifications') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'notifications': [sampleBreakOvertime],
+                'pagination': {'total': 1, 'page': 1, 'limit': 100, 'totalPages': 1},
+              },
+            }),
+            200,
+          );
+        }
+        if (path.endsWith('/read') && request.method == 'PATCH') {
+          markedReadOnServer = true;
+          markedId = path.split('/')[path.split('/').length - 2];
+          return http.Response(jsonEncode({'success': true, 'data': {'isRead': true}}), 200);
+        }
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'data': [],
+            'pagination': {'total': 0, 'page': 1, 'limit': 10, 'totalPages': 1},
+          }),
+          200,
+        );
+      });
+
+      provider.initGlobalHrSocketListeners();
+      // Emit real-time Socket.IO event AND load REST notifications -> must stay deduplicated to 1 item
+      ChatSocketService().emitTestBreakOvertime(sampleBreakOvertime);
+      expect(provider.allNotifications.length, 1);
+
+      await provider.loadNotifications(forceRefresh: true);
+      expect(provider.allNotifications.length, 1);
+      expect(provider.unreadNotificationsCount, 1);
+      expect(
+        provider.allNotifications.first.title,
+        'Break Overtime Alert: Ravi Verma',
+      );
+
+      await tester.pumpWidget(wrapWithProvider(const NotificationsView()));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Break Overtime Alert: Ravi Verma'), findsOneWidget);
+      expect(
+        find.text('Tea Break 1 exceeded 15m allowance (18m taken — 3m overtime)'),
+        findsOneWidget,
+      );
+      expect(find.text('Break Overtime'), findsOneWidget);
+
+      // Marking as read clears unread count & invokes server PATCH endpoint
+      provider.markNotificationAsRead(provider.allNotifications.first.id);
+      await tester.pumpAndSettle();
+      expect(provider.unreadNotificationsCount, 0);
+      expect(markedReadOnServer, isTrue);
+      expect(markedId, 'notif_brk_1');
     });
   });
 }

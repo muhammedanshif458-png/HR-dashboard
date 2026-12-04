@@ -1045,9 +1045,15 @@ class Header extends StatelessWidget implements PreferredSizeWidget {
         break;
       case NotificationCategory.attendance:
       case NotificationCategory.regularisation:
-        catBg = const Color(0xFFCCFBF1);
-        catColor = const Color(0xFF0D9488);
-        catIcon = Icons.access_time_rounded;
+        if (item.metadata?['type'] == 'BREAK_OVERTIME') {
+          catBg = const Color(0xFFFEF3C7);
+          catColor = const Color(0xFFD97706);
+          catIcon = Icons.timer_off_outlined;
+        } else {
+          catBg = const Color(0xFFCCFBF1);
+          catColor = const Color(0xFF0D9488);
+          catIcon = Icons.access_time_rounded;
+        }
         break;
       case NotificationCategory.birthday:
         catBg = const Color(0xFFFDF4FF);

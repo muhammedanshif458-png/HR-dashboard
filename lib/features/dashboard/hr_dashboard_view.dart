@@ -4,6 +4,7 @@ import 'package:provider/provider.dart';
 
 import '../../providers/hr_provider.dart';
 import '../../models/hr_models.dart';
+import '../../core/theme.dart';
 import '../../widgets/header.dart';
 import '../../widgets/sidebar.dart';
 import '../../widgets/birthday_section.dart';
@@ -567,9 +568,9 @@ class _HRDashboardViewState extends State<HRDashboardView>
         child: Container(
           height: 125,
           padding: const EdgeInsets.all(16),
-          decoration: BoxDecoration(
+          decoration: AppTheme.tintedCardDecoration(
             color: backgroundColor,
-            borderRadius: BorderRadius.circular(20),
+            radius: 20,
           ),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -672,18 +673,7 @@ class _HRDashboardViewState extends State<HRDashboardView>
         borderRadius: BorderRadius.circular(18),
         child: Container(
           padding: const EdgeInsets.all(18),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: const Color(0xFFF1F5F9)),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x06000000),
-                blurRadius: 10,
-                offset: Offset(0, 3),
-              ),
-            ],
-          ),
+          decoration: AppTheme.cardDecoration(radius: 18),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
@@ -858,18 +848,7 @@ class _HRDashboardViewState extends State<HRDashboardView>
         if (isNarrow) {
           return Container(
             padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(18),
-              border: Border.all(color: const Color(0xFFF1F5F9)),
-              boxShadow: const [
-                BoxShadow(
-                  color: Color(0x06000000),
-                  blurRadius: 10,
-                  offset: Offset(0, 3),
-                ),
-              ],
-            ),
+            decoration: AppTheme.cardDecoration(radius: 18),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
@@ -998,18 +977,7 @@ class _HRDashboardViewState extends State<HRDashboardView>
 
         return Container(
           padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(18),
-            border: Border.all(color: const Color(0xFFF1F5F9)),
-            boxShadow: const [
-              BoxShadow(
-                color: Color(0x06000000),
-                blurRadius: 10,
-                offset: Offset(0, 3),
-              ),
-            ],
-          ),
+          decoration: AppTheme.cardDecoration(radius: 18),
           child: Row(
             children: [
               // Employee Avatar

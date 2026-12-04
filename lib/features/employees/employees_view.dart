@@ -115,7 +115,9 @@ class _EmployeesViewState extends State<EmployeesView> {
 
             // Search and Filters
             Card(
-              elevation: 0,
+              elevation: 2.5,
+              shadowColor: const Color(0x140F172A),
+              surfaceTintColor: Colors.transparent,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(14),
                 side: const BorderSide(color: Color(0xFFE2E8F0)),
@@ -471,7 +473,9 @@ class _EmployeesViewState extends State<EmployeesView> {
 
             // Employee Directory Table
             Card(
-              elevation: 0,
+              elevation: 2.5,
+              shadowColor: const Color(0x140F172A),
+              surfaceTintColor: Colors.transparent,
               clipBehavior: Clip.antiAlias,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(18),

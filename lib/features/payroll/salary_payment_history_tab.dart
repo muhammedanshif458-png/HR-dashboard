@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 
+import '../../core/theme.dart';
 import '../../models/hr_models.dart';
 import '../../providers/hr_provider.dart';
 
@@ -345,11 +346,7 @@ class _SalaryPaymentHistoryTabState extends State<SalaryPaymentHistoryTab> {
                 provider.salaryPaymentHistory.isNotEmpty)
               Container(
                 width: double.infinity,
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(16),
-                  border: Border.all(color: const Color(0xFFE2E8F0)),
-                ),
+                decoration: AppTheme.cardDecoration(radius: 16),
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -465,11 +462,7 @@ class _SalaryPaymentHistoryTabState extends State<SalaryPaymentHistoryTab> {
     return Container(
       width: double.infinity,
       padding: const EdgeInsets.all(20),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
+      decoration: AppTheme.cardDecoration(radius: 16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [

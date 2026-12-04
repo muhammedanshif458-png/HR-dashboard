@@ -6,6 +6,7 @@ import '../../providers/hr_provider.dart';
 import '../../models/staff.dart';
 import '../../models/hr_models.dart';
 import '../../core/department_helper.dart';
+import '../../core/theme.dart';
 import '../../widgets/header.dart';
 import '../../widgets/modals.dart';
 import '../../widgets/sidebar.dart';
@@ -548,11 +549,7 @@ class _PayrollViewState extends State<PayrollView>
   Widget _buildPolicyBanner(BuildContext context, int techWorkingDays, int teleWorkingDays) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
+      decoration: AppTheme.cardDecoration(radius: 16),
       child: Row(
         children: [
           Container(
@@ -1133,11 +1130,7 @@ class _PayrollViewState extends State<PayrollView>
       HRProvider hrProvider, int currentYear, int currentMonth) {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
+      decoration: AppTheme.cardDecoration(radius: 16),
       child: Wrap(
         spacing: 14,
         runSpacing: 12,
@@ -1352,11 +1345,7 @@ class _PayrollViewState extends State<PayrollView>
       List<EmployeePayrollRecord> payrollRecords) {
     return Container(
       width: double.infinity,
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-      ),
+      decoration: AppTheme.cardDecoration(radius: 16),
       child: payrollRecords.isEmpty
           ? Container(
               padding: const EdgeInsets.all(48.0),
@@ -1865,11 +1854,7 @@ class _PayrollViewState extends State<PayrollView>
           // ── Main Conflicts Card & Table ──
           Container(
             width: double.infinity,
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(16),
-              border: Border.all(color: const Color(0xFFE2E8F0)),
-            ),
+            decoration: AppTheme.cardDecoration(radius: 16),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
@@ -3375,7 +3360,9 @@ class _PayrollViewState extends State<PayrollView>
             )
           else
             Card(
-              elevation: 0,
+              elevation: 2.5,
+              shadowColor: const Color(0x140F172A),
+              surfaceTintColor: Colors.transparent,
               color: Colors.white,
               shape: RoundedRectangleBorder(
                 borderRadius: BorderRadius.circular(12),
@@ -4472,10 +4459,10 @@ class _PayrollViewState extends State<PayrollView>
                     Expanded(
                       child: Container(
                         padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFF1F5F9)),
+                        decoration: AppTheme.cardDecoration(
+                          radius: 14,
+                          borderColor: AppTheme.innerTileBorder,
+                          shadows: AppTheme.subtleCardShadows,
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
@@ -4603,10 +4590,10 @@ class _PayrollViewState extends State<PayrollView>
                     Expanded(
                       child: Container(
                         padding: const EdgeInsets.all(16),
-                        decoration: BoxDecoration(
-                          color: Colors.white,
-                          borderRadius: BorderRadius.circular(14),
-                          border: Border.all(color: const Color(0xFFF1F5F9)),
+                        decoration: AppTheme.cardDecoration(
+                          radius: 14,
+                          borderColor: AppTheme.innerTileBorder,
+                          shadows: AppTheme.subtleCardShadows,
                         ),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,

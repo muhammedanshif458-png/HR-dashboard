@@ -2449,6 +2449,64 @@ class ApiService {
     );
   }
 
+  /// Fetches organization-wide leave usage across employees for all 4 core leave
+  /// categories (`SICK`, `CASUAL`, `MEDICAL`, `ANNUAL`).
+  static Future<Map<String, dynamic>> getLeaveUsageSummary({int? year}) async {
+    return _getWithFallback(
+      paths: const ['/api/hr/leaves/usage-summary'],
+      queryParameters: <String, String>{
+        if (year != null) 'year': year.toString(),
+      },
+      errorPrefix: 'Failed to load leave usage summary',
+    );
+  }
+
+  /// Fetches persisted HR notifications (e.g. break overtime alerts) from
+  /// `GET /api/hr/notifications`.
+  static Future<Map<String, dynamic>> getHrNotifications({
+    int page = 1,
+    int limit = 50,
+    String? type,
+    bool unreadOnly = false,
+  }) async {
+    return _getWithFallback(
+      paths: const ['/api/hr/notifications'],
+      queryParameters: <String, String>{
+        'page': page.toString(),
+        'limit': limit.toString(),
+        if (type != null && type.trim().isNotEmpty) 'type': type.trim(),
+        if (unreadOnly) 'unreadOnly': 'true',
+      },
+      errorPrefix: 'Failed to load HR notifications',
+    );
+  }
+
+  /// Marks a persisted HR notification as read on the server (best-effort).
+  static Future<bool> markHrNotificationRead(String id) async {
+    try {
+      final response = await client.patch(
+        Uri.parse('$baseUrl/api/hr/notifications/${Uri.encodeComponent(id)}/read'),
+        headers: _headers(),
+      );
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// Marks all persisted HR notifications as read on the server (best-effort).
+  static Future<bool> markAllHrNotificationsRead() async {
+    try {
+      final response = await client.patch(
+        Uri.parse('$baseUrl/api/hr/notifications/read-all'),
+        headers: _headers(),
+      );
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } catch (_) {
+      return false;
+    }
+  }
+
   /// Submits a leave request via `POST /api/hr/leaves` (with fallback to `/api/staff/leaves`
   /// on 404) and returns the full response map containing the created leave & updated balances.
   static Future<Map<String, dynamic>> applyHrLeave({

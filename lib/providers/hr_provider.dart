@@ -238,6 +238,7 @@ class HRProvider extends ChangeNotifier {
       isBulkDeletingLeaves = false;
       await loadLeaves(page: 1);
       if (_hasLoadedLeaveMetrics) unawaited(_fetchLeaveMetrics());
+      if (ApiService.hasToken) unawaited(loadLeaveBalance(silent: true));
       return true;
     } catch (e) {
       leavesError = e.toString().replaceFirst('Exception: ', '');
@@ -261,6 +262,7 @@ class HRProvider extends ChangeNotifier {
       isBulkDeletingLeaves = false;
       await loadLeaves(page: 1);
       if (_hasLoadedLeaveMetrics) unawaited(_fetchLeaveMetrics());
+      if (ApiService.hasToken) unawaited(loadLeaveBalance(silent: true));
       return true;
     } catch (e) {
       leavesError = e.toString().replaceFirst('Exception: ', '');
@@ -323,8 +325,15 @@ class HRProvider extends ChangeNotifier {
   Map<String, dynamic>? apiShiftSummary;
   Attendance? apiSelfAttendance;
   bool hasLoadedShiftStatus = false;
+  String? _pausedDurationDisplay;
+  String? _pausedTimerDisplay;
+  String? _pausedBreakKey;
+
+  @visibleForTesting
+  DateTime Function()? shiftNowProvider;
 
   Map<String, dynamic>? apiLeaveBalanceData;
+  Map<String, dynamic>? apiOrganizationLeaveUsage;
   bool isLeaveBalanceLoading = false;
   bool hasLoadedLeaveBalance = false;
 
@@ -443,6 +452,243 @@ class HRProvider extends ChangeNotifier {
     return dashboardSelfAttendance?.currentActiveBreak?.id;
   }
 
+  DateTime get _currentShiftUtcNow =>
+      (shiftNowProvider?.call() ?? DateTime.now()).toUtc();
+
+  DateTime? _parseIsoUtcTimestamp(String? raw) {
+    if (raw == null) return null;
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty ||
+        trimmed == '—' ||
+        trimmed.toLowerCase() == 'null' ||
+        (!trimmed.contains('T') && !trimmed.contains('-'))) {
+      return null;
+    }
+    return DateTime.tryParse(trimmed)?.toUtc();
+  }
+
+  Map<String, dynamic>? get _activeBreakMap {
+    final ab = apiShiftSummary?['activeBreak'];
+    if (ab is Map && ab.isNotEmpty) {
+      return Map<String, dynamic>.from(ab);
+    }
+    final attAb = dashboardSelfAttendance?.activeBreak;
+    if (attAb != null && attAb.isNotEmpty) {
+      return attAb;
+    }
+    return null;
+  }
+
+  String? get _activeBreakStartRaw {
+    final fromSummaryMap = _activeBreakMap?['startTime']?.toString() ??
+        _activeBreakMap?['startedAt']?.toString();
+    if (fromSummaryMap != null && fromSummaryMap.trim().isNotEmpty) {
+      return fromSummaryMap.trim();
+    }
+    final fromSummaryField = apiShiftSummary?['breakStartedAt']?.toString();
+    if (fromSummaryField != null && fromSummaryField.trim().isNotEmpty) {
+      return fromSummaryField.trim();
+    }
+    final activeItemStart = dashboardSelfAttendance?.currentActiveBreak?.startTime;
+    if (activeItemStart != null && activeItemStart.trim().isNotEmpty) {
+      return activeItemStart.trim();
+    }
+    final attBreakStarted = dashboardSelfAttendance?.breakStartedAt;
+    if (attBreakStarted != null && attBreakStarted.trim().isNotEmpty) {
+      return attBreakStarted.trim();
+    }
+    return null;
+  }
+
+  DateTime? get _activeBreakStartUtc =>
+      _parseIsoUtcTimestamp(_activeBreakStartRaw);
+
+  String get activeBreakLabel {
+    final raw = (_activeBreakMap?['breakType'] ??
+                _activeBreakMap?['type'] ??
+                dashboardSelfAttendance?.currentActiveBreak?.breakType ??
+                '')
+            .toString()
+            .trim();
+    final lower = raw.toLowerCase().replaceAll(RegExp(r'[\s_-]+'), '');
+    switch (lower) {
+      case 'teabreak1':
+      case 'tea1':
+        return 'Tea Break 1';
+      case 'lunch':
+      case 'lunchbreak':
+        return 'Lunch Break';
+      case 'teabreak2':
+      case 'tea2':
+        return 'Tea Break 2';
+      default:
+        return raw.isNotEmpty ? raw : 'Break';
+    }
+  }
+
+  String? get activeBreakStartDisplay =>
+      formatAttendanceTimeNullable(_activeBreakStartRaw);
+
+  static const int teaBreakAllowanceMinutes = 15;
+  static const int lunchBreakAllowanceMinutes = 30;
+
+  /// Returns the allotted minutes for the given break type:
+  /// - Lunch breaks: 30m
+  /// - Tea / morning / afternoon breaks: 15m
+  static int allowanceMinutesForBreakType(String? rawBreakType) {
+    final norm =
+        (rawBreakType ?? '').trim().toLowerCase().replaceAll(RegExp(r'[\s_-]+'), '');
+    if (norm == 'lunch' || norm == 'lunchbreak' || norm.contains('lunch')) {
+      return lunchBreakAllowanceMinutes;
+    }
+    return teaBreakAllowanceMinutes;
+  }
+
+  /// Active break's allotted duration in minutes (respecting explicit backend metadata if provided).
+  int get activeBreakAllowanceMinutes {
+    final backendQuota = _activeBreakMap?['allowanceMinutes'] ??
+        _activeBreakMap?['allowedMinutes'] ??
+        _activeBreakMap?['quotaMinutes'] ??
+        apiShiftSummary?['breakAllowanceMinutes'];
+    if (backendQuota is num && backendQuota > 0) {
+      return backendQuota.toInt();
+    }
+    return allowanceMinutesForBreakType(
+      (_activeBreakMap?['breakType'] ??
+              _activeBreakMap?['type'] ??
+              dashboardSelfAttendance?.currentActiveBreak?.breakType ??
+              activeBreakLabel)
+          .toString(),
+    );
+  }
+
+  int get _ongoingActiveBreakSeconds {
+    if (!isSelfOnBreak) return 0;
+    final startUtc = _activeBreakStartUtc;
+    if (startUtc == null) return 0;
+    final diff = _currentShiftUtcNow.difference(startUtc);
+    return diff.isNegative ? 0 : diff.inSeconds;
+  }
+
+  String _formatSecondsAsHms(int totalSeconds) {
+    final clamped = totalSeconds.clamp(0, 99 * 3600);
+    final h = (clamped ~/ 3600).toString().padLeft(2, '0');
+    final m = ((clamped % 3600) ~/ 60).toString().padLeft(2, '0');
+    final s = (clamped % 60).toString().padLeft(2, '0');
+    return '$h:$m:$s';
+  }
+
+  String _durationTextToHms(String durationDisplay) {
+    final match = RegExp(r'(\d+)h\s*(\d+)m').firstMatch(durationDisplay);
+    if (match != null) {
+      final h = int.parse(match.group(1)!).toString().padLeft(2, '0');
+      final m = int.parse(match.group(2)!).toString().padLeft(2, '0');
+      return '$h:$m:00';
+    }
+    return '00:00:00';
+  }
+
+  /// Break timer formatted as `HH:MM:SS`:
+  /// - While `ON_BREAK`: elapsed time of the active break itself.
+  /// - While `CHECKED_IN`: total completed break time logged today.
+  String get activeBreakTimerDisplay {
+    if (isSelfOnBreak) {
+      return _formatSecondsAsHms(_ongoingActiveBreakSeconds);
+    }
+    final completedSec = _resolvedCompletedBreakMinutes() * 60;
+    return _formatSecondsAsHms(completedSec);
+  }
+
+  /// Remaining or overtime label for the break status bar:
+  /// - While `ON_BREAK`: remaining (or overtime) against that break type's allowance (15m Tea / 30m Lunch).
+  /// - While `CHECKED_IN`: clear per-break-type quota label without pooling into a misleading 60m bucket.
+  String get breakRemainingStatusDisplay {
+    if (isSelfOnBreak) {
+      final backendRem = _activeBreakMap?['remainingMinutes'] ??
+          apiShiftSummary?['breakRemainingMinutes'];
+      if (backendRem is num) {
+        final remInt = backendRem.toInt();
+        return remInt < 0
+            ? 'Overtime: ${remInt.abs()}m'
+            : 'Remaining: ${remInt}m';
+      }
+      final allowanceMins = activeBreakAllowanceMinutes;
+      final elapsedMins = _ongoingActiveBreakSeconds ~/ 60;
+      if (elapsedMins > allowanceMins) {
+        return 'Overtime: ${elapsedMins - allowanceMins}m';
+      }
+      return 'Remaining: ${allowanceMins - elapsedMins}m';
+    }
+    return 'Tea: ${teaBreakAllowanceMinutes}m • Lunch: ${lunchBreakAllowanceMinutes}m';
+  }
+
+  /// Live active shift timer (`HH:MM:SS`), pausing cleanly during breaks.
+  String get dashboardActiveTimerDisplay {
+    final code = dashboardShiftStatusCode;
+    if (code == 'NOT_CHECKED_IN') {
+      return '00:00:00';
+    }
+    if (isSelfOnBreak) {
+      if (_pausedTimerDisplay != null && _pausedTimerDisplay!.isNotEmpty) {
+        return _pausedTimerDisplay!;
+      }
+      final checkInUtc = _selfCheckInUtc;
+      final breakStartUtc = _activeBreakStartUtc;
+      if (checkInUtc != null && breakStartUtc != null) {
+        final sec = breakStartUtc.difference(checkInUtc).inSeconds -
+            _resolvedCompletedBreakMinutes() * 60;
+        if (sec >= 0) return _formatSecondsAsHms(sec);
+      }
+      return _durationTextToHms(dashboardDurationDisplay);
+    }
+    if (code == 'CHECKED_IN') {
+      final checkInUtc = _selfCheckInUtc;
+      if (checkInUtc != null) {
+        final sec = _currentShiftUtcNow.difference(checkInUtc).inSeconds -
+            _resolvedCompletedBreakMinutes() * 60;
+        if (sec >= 0) return _formatSecondsAsHms(sec);
+      }
+    }
+    return _durationTextToHms(dashboardDurationDisplay);
+  }
+
+  String get activeBreakElapsedDisplay {
+    final startUtc = _activeBreakStartUtc;
+    if (startUtc == null) return '';
+    final diff = _currentShiftUtcNow.difference(startUtc);
+    final mins = diff.isNegative ? 0 : diff.inMinutes;
+    final hours = mins ~/ 60;
+    final rem = mins % 60;
+    if (hours > 0) {
+      return rem > 0 ? '${hours}h ${rem}m' : '${hours}h';
+    }
+    return '${mins}m';
+  }
+
+  int _resolvedCompletedBreakMinutes() {
+    final summaryTotal = apiShiftSummary?['totalBreakMinutes'];
+    if (summaryTotal is num && summaryTotal >= 0) {
+      return summaryTotal.toInt();
+    }
+    return dashboardSelfAttendance?.totalBreakMinutes ?? 0;
+  }
+
+  String _formatMinutesAsDuration(int totalMinutes) {
+    final clamped = totalMinutes.clamp(0, 24 * 60);
+    final h = (clamped ~/ 60).toString().padLeft(2, '0');
+    final m = (clamped % 60).toString().padLeft(2, '0');
+    return '${h}h ${m}m';
+  }
+
+  DateTime? get _selfCheckInUtc {
+    final summaryCheckIn = _parseIsoUtcTimestamp(
+        apiShiftSummary?['checkInTime']?.toString() ??
+            apiShiftSummary?['checkInAt']?.toString());
+    if (summaryCheckIn != null) return summaryCheckIn;
+    return _parseIsoUtcTimestamp(dashboardSelfAttendance?.checkInAt) ??
+        _parseIsoUtcTimestamp(dashboardSelfAttendance?.checkInTime);
+  }
+
   String get dashboardShiftStatusLabel {
     final summary = apiShiftSummary;
     if (summary != null) {
@@ -517,16 +763,53 @@ class HRProvider extends ChangeNotifier {
   }
 
   String get dashboardDurationDisplay {
+    final code = dashboardShiftStatusCode;
+    if (code == 'NOT_CHECKED_IN') {
+      return '00h 00m';
+    }
+
+    // While on break, freeze active duration at break start and never increment
+    // with elapsed wall-clock time.
+    if (isSelfOnBreak) {
+      if (_pausedDurationDisplay != null && _pausedDurationDisplay!.isNotEmpty) {
+        return _pausedDurationDisplay!;
+      }
+      final checkInUtc = _selfCheckInUtc;
+      final breakStartUtc = _activeBreakStartUtc;
+      if (checkInUtc != null && breakStartUtc != null) {
+        final diff = breakStartUtc.difference(checkInUtc);
+        if (!diff.isNegative) {
+          return _formatMinutesAsDuration(
+              diff.inMinutes - _resolvedCompletedBreakMinutes());
+        }
+      }
+      return _readStaticSummaryOrAttendanceDuration();
+    }
+
+    // While actively checked in (not checked out and not on break), compute
+    // net active worked duration from ISO check-in minus completed break minutes.
+    if (code == 'CHECKED_IN') {
+      final checkInUtc = _selfCheckInUtc;
+      if (checkInUtc != null) {
+        final diff = _currentShiftUtcNow.difference(checkInUtc);
+        if (!diff.isNegative) {
+          return _formatMinutesAsDuration(
+              diff.inMinutes - _resolvedCompletedBreakMinutes());
+        }
+      }
+    }
+
+    return _readStaticSummaryOrAttendanceDuration();
+  }
+
+  String _readStaticSummaryOrAttendanceDuration() {
     final rawDur = apiShiftSummary?['duration']?.toString().trim() ?? '';
     if (rawDur.isNotEmpty && rawDur != '—') {
       return _formatDurationText(rawDur);
     }
     final durMins = apiShiftSummary?['durationMinutes'];
     if (durMins is num && durMins >= 0) {
-      final mins = durMins.toInt();
-      final h = (mins ~/ 60).toString().padLeft(2, '0');
-      final m = (mins % 60).toString().padLeft(2, '0');
-      return '${h}h ${m}m';
+      return _formatMinutesAsDuration(durMins.toInt());
     }
 
     final att = dashboardSelfAttendance;
@@ -537,18 +820,15 @@ class HRProvider extends ChangeNotifier {
       return _formatDurationText(worked);
     }
 
-    final checkInIso = att.checkInAt;
-    if (checkInIso != null && checkInIso.trim().isNotEmpty) {
-      final parsed = DateTime.tryParse(checkInIso.trim());
-      if (parsed != null) {
-        final diff = DateTime.now().toUtc().difference(parsed.toUtc());
-        if (!diff.isNegative) {
-          final netMinutes =
-              (diff.inMinutes - att.totalBreakMinutes).clamp(0, 24 * 60);
-          final h = (netMinutes ~/ 60).toString().padLeft(2, '0');
-          final m = (netMinutes % 60).toString().padLeft(2, '0');
-          return '${h}h ${m}m';
-        }
+    final checkInUtc = _selfCheckInUtc;
+    if (checkInUtc != null) {
+      final endUtc = isSelfOnBreak
+          ? (_activeBreakStartUtc ?? _currentShiftUtcNow)
+          : _currentShiftUtcNow;
+      final diff = endUtc.difference(checkInUtc);
+      if (!diff.isNegative) {
+        return _formatMinutesAsDuration(
+            diff.inMinutes - att.totalBreakMinutes);
       }
     }
     return '00h 00m';
@@ -568,6 +848,247 @@ class HRProvider extends ChangeNotifier {
 
   ({num available, num used}) get dashboardCasualLeaveBalance =>
       _resolveLeaveCategoryBalance(isSick: false);
+
+  String _normalizeLeaveCategoryKey(String rawType) {
+    final upper = rawType.trim().toUpperCase();
+    if (upper.isEmpty) return '';
+    if (upper.contains('MEDICAL')) return 'MEDICAL';
+    if (upper.contains('SICK')) return 'SICK';
+    if (upper.contains('CASUAL') || upper.contains('PAID')) return 'CASUAL';
+    if (upper.contains('ANNUAL') || upper.contains('EARNED')) return 'ANNUAL';
+    if (upper.contains('UNPAID')) return 'UNPAID';
+    return upper;
+  }
+
+  Color _leaveCategoryDotColor(String canonicalKey, int index) {
+    switch (canonicalKey) {
+      case 'SICK':
+        return const Color(0xFF10B981);
+      case 'CASUAL':
+        return const Color(0xFF6366F1);
+      case 'MEDICAL':
+        return const Color(0xFFF43F5E);
+      case 'ANNUAL':
+        return const Color(0xFFF59E0B);
+      default:
+        return index.isEven
+            ? const Color(0xFF10B981)
+            : const Color(0xFF6366F1);
+    }
+  }
+
+  Map<String, dynamic>? get _resolvedOrganizationUsagePayload {
+    for (final candidate in [
+      apiOrganizationLeaveUsage,
+      apiLeaveBalanceData?['organizationUsage'],
+      apiDashboardMetrics?['organizationUsage'],
+      apiDashboardMetrics?['leaveUsageSummary'],
+    ]) {
+      if (candidate is Map) {
+        final map = Map<String, dynamic>.from(candidate);
+        if (map['byType'] is Map || map['leaveTypes'] is List) {
+          return map;
+        }
+      }
+    }
+    return null;
+  }
+
+  /// True on HR/Admin views when organization-wide leave usage across employees
+  /// should be rendered instead of personal quota balances.
+  bool get dashboardLeaveUsageIsOrgWide {
+    if (isStaffUser) return false;
+    if (_resolvedOrganizationUsagePayload != null) return true;
+    return ApiService.hasToken &&
+        hasLoadedApiLeaves &&
+        apiLeaveBalanceData == null &&
+        apiDashboardMetrics?['leaveBalances'] == null;
+  }
+
+  /// Returns live organization-wide leave counts (distinct employees + days used)
+  /// across the 4 core categories: SICK, CASUAL, MEDICAL, and ANNUAL.
+  List<({String key, String label, int employeesCount, num usedDays, Color dotColor})>
+      get dashboardOrgLeaveUsageItems {
+    const coreConfigs = <({String key, String label})>[
+      (key: 'SICK', label: 'Sick Leave'),
+      (key: 'CASUAL', label: 'Paid / Casual Leave'),
+      (key: 'MEDICAL', label: 'Medical Leave'),
+      (key: 'ANNUAL', label: 'Earned / Annual Leave'),
+    ];
+
+    final payload = _resolvedOrganizationUsagePayload;
+    if (payload != null) {
+      final parsedByKey = <String, ({int employeesCount, num usedDays, String? label})>{};
+      final byTypeRaw = payload['byType'];
+      if (byTypeRaw is Map) {
+        byTypeRaw.forEach((k, v) {
+          if (v is Map) {
+            final entry = Map<String, dynamic>.from(v);
+            final canon = _normalizeLeaveCategoryKey(k.toString());
+            if (canon.isNotEmpty) {
+              parsedByKey[canon] = (
+                employeesCount: (entry['employeesCount'] ?? entry['employeeCount'] as num?)?.toInt() ?? 0,
+                usedDays: (entry['usedDays'] ?? entry['used'] as num?) ?? 0,
+                label: (entry['label'] ?? entry['name'])?.toString().trim(),
+              );
+            }
+          }
+        });
+      }
+      final listRaw = payload['leaveTypes'];
+      if (listRaw is List) {
+        for (final item in listRaw) {
+          if (item is! Map) continue;
+          final entry = Map<String, dynamic>.from(item);
+          final canon = _normalizeLeaveCategoryKey(
+              (entry['key'] ?? entry['leaveType'] ?? entry['label'] ?? '').toString());
+          if (canon.isNotEmpty && !parsedByKey.containsKey(canon)) {
+            parsedByKey[canon] = (
+              employeesCount: (entry['employeesCount'] ?? entry['employeeCount'] as num?)?.toInt() ?? 0,
+              usedDays: (entry['usedDays'] ?? entry['used'] as num?) ?? 0,
+              label: (entry['label'] ?? entry['name'])?.toString().trim(),
+            );
+          }
+        }
+      }
+
+      return [
+        for (int i = 0; i < coreConfigs.length; i++)
+          (
+            key: coreConfigs[i].key,
+            label: (parsedByKey[coreConfigs[i].key]?.label?.isNotEmpty ?? false)
+                ? parsedByKey[coreConfigs[i].key]!.label!
+                : coreConfigs[i].label,
+            employeesCount: parsedByKey[coreConfigs[i].key]?.employeesCount ?? 0,
+            usedDays: parsedByKey[coreConfigs[i].key]?.usedDays ?? 0,
+            dotColor: _leaveCategoryDotColor(coreConfigs[i].key, i),
+          ),
+      ];
+    }
+
+    // Fallback: aggregate live approved records across employees for the active year
+    final activeYear = dashboardLeaveQuotaYear.toString();
+    final employeesByKey = <String, Set<String>>{
+      for (final cfg in coreConfigs) cfg.key: <String>{},
+    };
+    final daysByKey = <String, num>{
+      for (final cfg in coreConfigs) cfg.key: 0,
+    };
+
+    for (final leave in apiLeaveRecords) {
+      if (leave.status.trim().toLowerCase() != 'approved') continue;
+      if (!leave.fromDate.startsWith(activeYear) &&
+          !leave.toDate.startsWith(activeYear)) {
+        continue;
+      }
+      final canon = _normalizeLeaveCategoryKey(leave.leaveType);
+      if (!daysByKey.containsKey(canon)) continue;
+      final empKey = leave.staffId.trim().isNotEmpty
+          ? leave.staffId.trim()
+          : leave.employeeName.trim();
+      if (empKey.isNotEmpty) {
+        employeesByKey[canon]!.add(empKey);
+      }
+      final isHalf = leave.durationType.toUpperCase() == 'HALF_DAY' ||
+          leave.totalDays == 0.5;
+      final days = isHalf
+          ? 0.5
+          : (leave.totalDays > 0
+              ? leave.totalDays
+              : _countLeaveDaysInclusive(leave.fromDate, leave.toDate));
+      daysByKey[canon] = ((daysByKey[canon]! + days) * 100).round() / 100;
+    }
+
+    return [
+      for (int i = 0; i < coreConfigs.length; i++)
+        (
+          key: coreConfigs[i].key,
+          label: coreConfigs[i].label,
+          employeesCount: employeesByKey[coreConfigs[i].key]!.length,
+          usedDays: daysByKey[coreConfigs[i].key]!,
+          dotColor: _leaveCategoryDotColor(coreConfigs[i].key, i),
+        ),
+    ];
+  }
+
+  /// Returns the normalized list of leave balance cards for the 2-column grid
+  /// from real backend/provider data without duplicating SICK / CASUAL entries.
+  List<({String key, String label, num available, num used, Color dotColor})>
+      get dashboardLeaveBalanceItems {
+    final sick = dashboardSickLeaveBalance;
+    final casual = dashboardCasualLeaveBalance;
+    final items = <({
+      String key,
+      String label,
+      num available,
+      num used,
+      Color dotColor
+    })>[
+      (
+        key: 'SICK',
+        label: 'Sick Leave',
+        available: sick.available,
+        used: sick.used,
+        dotColor: _leaveCategoryDotColor('SICK', 0),
+      ),
+      (
+        key: 'CASUAL',
+        label: 'Paid / Casual Leave',
+        available: casual.available,
+        used: casual.used,
+        dotColor: _leaveCategoryDotColor('CASUAL', 1),
+      ),
+    ];
+
+    final leaveTypesRaw = apiLeaveBalanceData?['leaveTypes'];
+    if (leaveTypesRaw is List) {
+      for (final raw in leaveTypesRaw) {
+        if (raw is! Map) continue;
+        final entry = Map<String, dynamic>.from(raw);
+        final rawKey = (entry['key'] ?? entry['leaveType'] ?? '')
+            .toString()
+            .trim()
+            .toUpperCase();
+        final canonKey = _normalizeLeaveCategoryKey(rawKey);
+        if (rawKey.isEmpty || canonKey == 'SICK' || canonKey == 'CASUAL') {
+          continue;
+        }
+        final availRaw =
+            entry['available'] ?? entry['availableBalance'] ?? entry['remaining'];
+        if (availRaw is! num) continue;
+        final usedNum =
+            (entry['used'] ?? entry['usedDays']) as num? ?? 0;
+        final rawLabel = (entry['label'] ?? entry['name'] ?? '').toString().trim();
+        final label = rawLabel.isNotEmpty
+            ? rawLabel
+            : (canonKey == 'MEDICAL'
+                ? 'Medical Leave'
+                : (canonKey == 'ANNUAL' ? 'Earned / Annual Leave' : rawKey));
+        items.add((
+          key: canonKey,
+          label: label,
+          available: availRaw,
+          used: usedNum,
+          dotColor: _leaveCategoryDotColor(canonKey, items.length),
+        ));
+      }
+    }
+    return items;
+  }
+
+  /// Returns the most recent approved leave request belonging to the current user
+  /// (never fabricated from placeholder data).
+  LeaveRequest? get dashboardLatestSelfApprovedLeave {
+    final user = _currentUser;
+    if (user == null || apiLeaveRecords.isEmpty) return null;
+    for (final leave in apiLeaveRecords) {
+      if (!_leaveMatchesStaff(leave, user)) continue;
+      if (leave.status.trim().toLowerCase() == 'approved') {
+        return leave;
+      }
+    }
+    return null;
+  }
 
   ({num available, num used})? _extractBalanceFromPayload(
     Map<String, dynamic> source, {
@@ -688,8 +1209,10 @@ class HRProvider extends ChangeNotifier {
         }
         final typeLower = leave.leaveType.trim().toLowerCase();
         final isSickType =
-            typeLower.contains('sick') || typeLower.contains('medical');
-        if (isSick != isSickType) continue;
+            typeLower.contains('sick') && !typeLower.contains('medical');
+        final isCasualType =
+            typeLower.contains('casual') || typeLower.contains('paid');
+        if (isSick ? !isSickType : !isCasualType) continue;
 
         final days = _countLeaveDaysInclusive(leave.fromDate, leave.toDate);
         usedDays += days;
@@ -742,6 +1265,33 @@ class HRProvider extends ChangeNotifier {
         apiSelfAttendance = null;
       }
     }
+
+    if (isSelfOnBreak) {
+      final breakKey = '${activeSelfBreakId ?? ''}|${_activeBreakStartRaw ?? ''}|$activeBreakLabel';
+      if (_pausedBreakKey != breakKey || _pausedDurationDisplay == null) {
+        _pausedBreakKey = breakKey;
+        final checkInUtc = _selfCheckInUtc;
+        final breakStartUtc = _activeBreakStartUtc;
+        if (checkInUtc != null && breakStartUtc != null && !breakStartUtc.isBefore(checkInUtc)) {
+          final netDiff = breakStartUtc.difference(checkInUtc);
+          final completedMins = _resolvedCompletedBreakMinutes();
+          _pausedDurationDisplay = _formatMinutesAsDuration(
+            netDiff.inMinutes - completedMins,
+          );
+          _pausedTimerDisplay = _formatSecondsAsHms(
+            netDiff.inSeconds - completedMins * 60,
+          );
+        } else {
+          final fallbackDur = _readStaticSummaryOrAttendanceDuration();
+          _pausedDurationDisplay = fallbackDur;
+          _pausedTimerDisplay = _durationTextToHms(fallbackDur);
+        }
+      }
+    } else {
+      _pausedBreakKey = null;
+      _pausedDurationDisplay = null;
+      _pausedTimerDisplay = null;
+    }
   }
 
   void _applyLeaveBalanceResponse(dynamic rawPayload) {
@@ -751,9 +1301,18 @@ class HRProvider extends ChangeNotifier {
         ? Map<String, dynamic>.from(top['data'] as Map)
         : top;
 
+    if (data['organizationUsage'] is Map) {
+      apiOrganizationLeaveUsage =
+          Map<String, dynamic>.from(data['organizationUsage'] as Map);
+    }
+
     final nestedLeaveBalances = data['leaveBalances'];
     if (nestedLeaveBalances is Map) {
       final nested = Map<String, dynamic>.from(nestedLeaveBalances);
+      if (nested['organizationUsage'] is Map) {
+        apiOrganizationLeaveUsage =
+            Map<String, dynamic>.from(nested['organizationUsage'] as Map);
+      }
       if (nested.containsKey('balances') || nested.containsKey('leaveTypes')) {
         apiLeaveBalanceData = nested;
         hasLoadedLeaveBalance = true;
@@ -1908,6 +2467,9 @@ class HRProvider extends ChangeNotifier {
         if (_hasLoadedLeaveMetrics) {
           unawaited(_fetchLeaveMetrics()); // refresh stable metric cards
         }
+        if (ApiService.hasToken) {
+          unawaited(loadLeaveBalance(silent: true));
+        }
       }
       isProcessingAction = false;
       notifyListeners();
@@ -2017,6 +2579,9 @@ class HRProvider extends ChangeNotifier {
         await loadLeaves();
         if (_hasLoadedLeaveMetrics) {
           unawaited(_fetchLeaveMetrics()); // refresh stable metric cards
+        }
+        if (ApiService.hasToken) {
+          unawaited(loadLeaveBalance(silent: true));
         }
       }
       isProcessingAction = false;
@@ -2691,7 +3256,11 @@ class HRProvider extends ChangeNotifier {
     apiShiftSummary = null;
     apiSelfAttendance = null;
     hasLoadedShiftStatus = false;
+    _pausedDurationDisplay = null;
+    _pausedTimerDisplay = null;
+    _pausedBreakKey = null;
     apiLeaveBalanceData = null;
+    apiOrganizationLeaveUsage = null;
     isLeaveBalanceLoading = false;
     hasLoadedLeaveBalance = false;
     _approvedLeavesCache = [];
@@ -2702,6 +3271,8 @@ class HRProvider extends ChangeNotifier {
     hasLoadedNotificationTasks = false;
     _notificationUnresolvedConflicts = [];
     hasLoadedNotificationConflicts = false;
+    _serverHrNotifications = [];
+    hasLoadedServerHrNotifications = false;
     hasLoadedNotifications = false;
     isNotificationsLoading = false;
     attendanceRequests = [];
@@ -4214,6 +4785,19 @@ class HRProvider extends ChangeNotifier {
         isStaff: isStaffUser,
       ).timeout(const Duration(seconds: 4));
       _applyLeaveBalanceResponse(res);
+      if (!isStaffUser && apiLeaveBalanceData?['organizationUsage'] == null) {
+        try {
+          final usageRes = await ApiService.getLeaveUsageSummary(year: year)
+              .timeout(const Duration(seconds: 3));
+          final usageData = usageRes['data'];
+          if (usageData is Map &&
+              (usageData['byType'] is Map || usageData['leaveTypes'] is List)) {
+            apiOrganizationLeaveUsage = Map<String, dynamic>.from(usageData);
+          }
+        } catch (_) {
+          // Non-fatal fallback when backend does not expose usage-summary separately
+        }
+      }
     } catch (_) {
       // Non-fatal: dashboard continues with approved leave fallback if balance endpoint unavailable
     } finally {
@@ -4258,6 +4842,12 @@ class HRProvider extends ChangeNotifier {
           if (metricsRes['data'] is Map<String, dynamic>) {
             apiDashboardMetrics = metricsRes['data'] as Map<String, dynamic>;
             _applyShiftResponse(apiDashboardMetrics);
+            final orgUsage = apiDashboardMetrics?['organizationUsage'] ??
+                apiDashboardMetrics?['leaveUsageSummary'];
+            if (orgUsage is Map &&
+                (orgUsage['byType'] is Map || orgUsage['leaveTypes'] is List)) {
+              apiOrganizationLeaveUsage = Map<String, dynamic>.from(orgUsage);
+            }
           }
         } catch (_) {}
       }
@@ -4955,6 +5545,8 @@ class HRProvider extends ChangeNotifier {
   bool hasLoadedNotificationTasks = false;
   List<PayrollConflict> _notificationUnresolvedConflicts = [];
   bool hasLoadedNotificationConflicts = false;
+  List<Map<String, dynamic>> _serverHrNotifications = [];
+  bool hasLoadedServerHrNotifications = false;
   bool isNotificationsLoading = false;
   bool hasLoadedNotifications = false;
 
@@ -5045,6 +5637,31 @@ class HRProvider extends ChangeNotifier {
         }(),
         // 6. Unread Department Chat Threads
         _seedDepartmentChatThreadsForNotifications(forceRefresh: forceRefresh),
+        // 7. Persisted Server HR Notifications (e.g. break overtime alerts)
+        () async {
+          try {
+            final res = await ApiService.getHrNotifications(limit: 100)
+                .timeout(const Duration(seconds: 4));
+            final dataRaw = res['data'];
+            final List<dynamic> rawList;
+            if (dataRaw is Map && dataRaw['notifications'] is List) {
+              rawList = dataRaw['notifications'] as List<dynamic>;
+            } else if (dataRaw is List) {
+              rawList = dataRaw;
+            } else {
+              rawList = const [];
+            }
+            for (final item in rawList) {
+              if (item is Map) {
+                _upsertServerHrNotification(
+                  Map<String, dynamic>.from(item),
+                  notify: false,
+                );
+              }
+            }
+            hasLoadedServerHrNotifications = true;
+          } catch (_) {}
+        }(),
       ]);
       hasLoadedNotifications = true;
     } finally {
@@ -5393,6 +6010,53 @@ class HRProvider extends ChangeNotifier {
       ));
     }
 
+    // 7. Server-Persisted HR Notifications (e.g. Break Overtime Alerts)
+    for (final raw in _serverHrNotifications) {
+      final notifKey = _serverHrNotificationKey(raw);
+      if (notifKey.isEmpty) continue;
+      final notifId = 'hr_notif_$notifKey';
+      final isRead =
+          raw['isRead'] == true || _readNotificationIds.contains(notifId);
+      final empName = raw['employeeName']?.toString().trim() ?? '';
+      final empId = raw['employeeId']?.toString().trim() ?? '';
+      final title = raw['title']?.toString().trim() ?? '';
+      final message = raw['message']?.toString().trim() ?? '';
+      if (title.isEmpty && message.isEmpty) continue;
+
+      DateTime ts;
+      try {
+        ts = DateTime.parse(
+          (raw['triggeredAt'] ?? raw['timestamp'] ?? raw['createdAt'] ?? '')
+              .toString(),
+        );
+      } catch (_) {
+        ts = DateTime.now();
+      }
+
+      final meta = raw['metadata'] is Map
+          ? Map<String, dynamic>.from(raw['metadata'] as Map)
+          : <String, dynamic>{};
+      meta['type'] = raw['type']?.toString() ?? 'BREAK_OVERTIME';
+      if (raw['id'] != null || raw['_id'] != null) {
+        meta['serverNotificationId'] = (raw['id'] ?? raw['_id']).toString();
+      }
+      meta['dedupeKey'] = raw['dedupeKey']?.toString() ?? notifKey;
+
+      items.add(NotificationItem(
+        id: notifId,
+        title: title.isNotEmpty ? title : 'Break Overtime Alert: $empName',
+        message: message,
+        category: NotificationCategory.attendance,
+        timestamp: ts,
+        isRead: isRead,
+        routeTarget: raw['routeTarget']?.toString() ?? 'attendance',
+        staffName: empName.isNotEmpty ? empName : null,
+        staffId: empId.isNotEmpty ? empId : null,
+        source: 'Break Monitor',
+        metadata: meta,
+      ));
+    }
+
     // Sort: Unread first, then by timestamp descending
     items.sort((a, b) {
       if (a.isRead != b.isRead) {
@@ -5420,6 +6084,12 @@ class HRProvider extends ChangeNotifier {
     for (final l in pendingLeaveRequests) {
       _readNotificationIds.add(l.id);
     }
+    for (final raw in _serverHrNotifications) {
+      raw['isRead'] = true;
+    }
+    if (ApiService.hasToken && !isStaffUser && _serverHrNotifications.isNotEmpty) {
+      unawaited(ApiService.markAllHrNotificationsRead());
+    }
     notifyListeners();
     unawaited(_persistCurrentReadNotifications());
   }
@@ -5428,6 +6098,17 @@ class HRProvider extends ChangeNotifier {
   void markNotificationAsRead(String id) {
     if (!id.startsWith('chat_')) {
       _readNotificationIds.add(id);
+      if (id.startsWith('hr_notif_')) {
+        for (final raw in _serverHrNotifications) {
+          if ('hr_notif_${_serverHrNotificationKey(raw)}' == id) {
+            raw['isRead'] = true;
+            final serverId = (raw['id'] ?? raw['_id'])?.toString() ?? '';
+            if (ApiService.hasToken && serverId.isNotEmpty) {
+              unawaited(ApiService.markHrNotificationRead(serverId));
+            }
+          }
+        }
+      }
       notifyListeners();
       unawaited(_persistCurrentReadNotifications());
     }
@@ -5444,6 +6125,8 @@ class HRProvider extends ChangeNotifier {
     hasLoadedNotificationTasks = false;
     _notificationUnresolvedConflicts.clear();
     hasLoadedNotificationConflicts = false;
+    _serverHrNotifications.clear();
+    hasLoadedServerHrNotifications = false;
     hasLoadedNotifications = false;
     isNotificationsLoading = false;
     notifyListeners();
@@ -5466,6 +6149,7 @@ class HRProvider extends ChangeNotifier {
   VoidCallback? _globalSocketLeaveAppliedCleanup;
   VoidCallback? _globalSocketLeaveCancelledCleanup;
   VoidCallback? _globalSocketTaskCompletedCleanup;
+  VoidCallback? _globalSocketBreakOvertimeCleanup;
   VoidCallback? _globalSocketShiftUpdatedCleanup;
   VoidCallback? _globalSocketAttendanceUpdatedCleanup;
   VoidCallback? _globalSocketReconnectSyncCleanup;
@@ -5523,6 +6207,56 @@ class HRProvider extends ChangeNotifier {
         ChatSocketService().addTaskCompletedListener((data) {
       _handleRealtimeTaskCompleted(data);
     });
+
+    _globalSocketBreakOvertimeCleanup?.call();
+    _globalSocketBreakOvertimeCleanup =
+        ChatSocketService().addBreakOvertimeListener((data) {
+      _handleRealtimeBreakOvertime(data);
+    });
+  }
+
+  String _serverHrNotificationKey(Map<String, dynamic> raw) {
+    final dedupe = raw['dedupeKey']?.toString().trim() ?? '';
+    if (dedupe.isNotEmpty) return dedupe;
+    final attId = (raw['attendanceId'] ?? raw['metadata']?['attendanceId'])
+            ?.toString()
+            .trim() ??
+        '';
+    final brkId =
+        (raw['breakId'] ?? raw['metadata']?['breakId'])?.toString().trim() ??
+            '';
+    if (attId.isNotEmpty && brkId.isNotEmpty) {
+      return 'break_overtime:$attId:$brkId';
+    }
+    return (raw['id'] ?? raw['_id'] ?? '').toString().trim();
+  }
+
+  void _upsertServerHrNotification(
+    Map<String, dynamic> raw, {
+    bool notify = true,
+  }) {
+    final key = _serverHrNotificationKey(raw);
+    if (key.isEmpty) return;
+    final existingIdx = _serverHrNotifications
+        .indexWhere((item) => _serverHrNotificationKey(item) == key);
+    if (existingIdx != -1) {
+      final merged = Map<String, dynamic>.from(_serverHrNotifications[existingIdx])
+        ..addAll(raw);
+      if (_serverHrNotifications[existingIdx]['isRead'] == true) {
+        merged['isRead'] = true;
+      }
+      _serverHrNotifications[existingIdx] = merged;
+    } else {
+      _serverHrNotifications.insert(0, Map<String, dynamic>.from(raw));
+    }
+    if (notify) {
+      notifyListeners();
+    }
+  }
+
+  void _handleRealtimeBreakOvertime(Map<String, dynamic> data) {
+    if (isStaffUser) return;
+    _upsertServerHrNotification(data, notify: true);
   }
 
   /// Connects the real-time Socket.IO gateway for authenticated users
@@ -5607,6 +6341,10 @@ class HRProvider extends ChangeNotifier {
       }
     }
 
+    if (ApiService.hasToken) {
+      unawaited(loadLeaveBalance(silent: true));
+    }
+
     notifyListeners();
   }
 
@@ -5654,6 +6392,10 @@ class HRProvider extends ChangeNotifier {
         _notificationLeaves[nIdx] =
             _copyLeaveWithStatus(_notificationLeaves[nIdx], 'cancelled');
       }
+    }
+
+    if (ApiService.hasToken) {
+      unawaited(loadLeaveBalance(silent: true));
     }
 
     notifyListeners();
