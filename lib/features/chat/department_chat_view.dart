@@ -2741,8 +2741,8 @@ class _DepartmentChatViewState extends State<DepartmentChatView> {
 
   String _formatTime(DateTime dt) {
     final local = dt.toLocal();
-    final h = local.hour.toString().padLeft(2, '0');
+    final hour12 = local.hour % 12 == 0 ? 12 : local.hour % 12;
     final m = local.minute.toString().padLeft(2, '0');
-    return '$h:$m';
+    return '$hour12:$m';
   }
 }

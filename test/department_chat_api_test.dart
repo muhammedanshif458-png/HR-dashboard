@@ -1044,12 +1044,21 @@ void main() {
     });
 
     testWidgets(
-        'ChatMessage.fromJson converts UTC timestamps to local time and DepartmentChatView renders local HH:mm',
+        'ChatMessage.fromJson converts UTC timestamps to local time and DepartmentChatView renders 12-hour local time',
         (tester) async {
       final utcTime = DateTime.utc(2026, 12, 7, 5, 51, 0);
       final expectedLocal = utcTime.toLocal();
+      final expectedHour12 =
+          expectedLocal.hour % 12 == 0 ? 12 : expectedLocal.hour % 12;
       final expectedHm =
-          '${expectedLocal.hour.toString().padLeft(2, '0')}:${expectedLocal.minute.toString().padLeft(2, '0')}';
+          '$expectedHour12:${expectedLocal.minute.toString().padLeft(2, '0')}';
+
+      final afternoonLocal = DateTime(2026, 12, 7, 13, 8, 0);
+      final afternoonUtc = afternoonLocal.toUtc();
+      final onePmLocal = DateTime(2026, 12, 7, 13, 0, 0);
+      final onePmUtc = onePmLocal.toUtc();
+      final midnightLocal = DateTime(2026, 12, 7, 0, 5, 0);
+      final midnightUtc = midnightLocal.toUtc();
 
       final parsed = ChatMessage.fromJson({
         '_id': 'msg_tz_1',
@@ -1085,6 +1094,36 @@ void main() {
                 'timestamp': utcTime.toIso8601String(),
                 'isRead': true,
               },
+              {
+                '_id': 'msg_tz_2',
+                'departmentKey': 'tech',
+                'senderId': 'staff_tz_2',
+                'senderName': 'Aman Verma',
+                'senderRole': 'STAFF',
+                'text': 'Post-noon message 13:08',
+                'timestamp': afternoonUtc.toIso8601String(),
+                'isRead': true,
+              },
+              {
+                '_id': 'msg_tz_3',
+                'departmentKey': 'tech',
+                'senderId': 'staff_tz_3',
+                'senderName': 'Neha Kapoor',
+                'senderRole': 'STAFF',
+                'text': 'Post-noon message 13:00',
+                'timestamp': onePmUtc.toIso8601String(),
+                'isRead': true,
+              },
+              {
+                '_id': 'msg_tz_4',
+                'departmentKey': 'tech',
+                'senderId': 'staff_tz_4',
+                'senderName': 'Kabir Mehta',
+                'senderRole': 'STAFF',
+                'text': 'Midnight message 00:05',
+                'timestamp': midnightUtc.toIso8601String(),
+                'isRead': true,
+              },
             ],
           }),
           200,
@@ -1107,6 +1146,14 @@ void main() {
 
       expect(find.text('Timezone test message'), findsOneWidget);
       expect(find.text(expectedHm), findsOneWidget);
+      expect(find.text('Post-noon message 13:08'), findsOneWidget);
+      expect(find.text('1:08'), findsOneWidget);
+      expect(find.text('13:08'), findsNothing);
+      expect(find.text('Post-noon message 13:00'), findsOneWidget);
+      expect(find.text('1:00'), findsOneWidget);
+      expect(find.text('13:00'), findsNothing);
+      expect(find.text('Midnight message 00:05'), findsOneWidget);
+      expect(find.text('12:05'), findsOneWidget);
     });
   });
 }
