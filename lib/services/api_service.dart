@@ -648,7 +648,9 @@ class ApiService {
     for (final path in candidatePaths) {
       try {
         final uri = Uri.parse('$baseUrl$path');
-        final response = await client.get(uri, headers: _headers());
+        final response = await client
+            .get(uri, headers: _headers())
+            .timeout(const Duration(seconds: 4));
         if (response.statusCode >= 200 && response.statusCode < 300) {
           final dynamic decoded = jsonDecode(response.body);
           int? count;

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -1262,6 +1263,82 @@ void main() {
       expect(find.text('Abuk'), findsOneWidget);
       expect(find.text('Krishna'), findsNothing);
       expect(find.text('Showing 1 to 1 of 1 records'), findsOneWidget);
+    });
+
+    test(
+        'metricDisplayPlaceholder does not flash "…" when live dashboard metrics are already loaded',
+        () {
+      final provider = HRProvider();
+      provider.hasLoadedApiDashboard = true;
+      provider.apiDashboardMetrics = {'totalEmployees': 12};
+      provider.isDashboardLoading = true;
+      expect(provider.metricDisplayPlaceholder, isNull);
+    });
+
+    test(
+        'fetchDashboardData clears isDashboardLoading as soon as /api/hr/dashboard resolves and deduplicates concurrent loads',
+        () async {
+      final slowSecondaryCompleter = Completer<http.Response>();
+      var dashboardCallCount = 0;
+
+      ApiService.setTokens(accessToken: 'fast_dash_token', role: 'HR');
+      ApiService.client = MockClient((request) {
+        final path = request.url.path;
+        if (path == '/api/hr/dashboard') {
+          dashboardCallCount++;
+          return Future.value(
+            http.Response(
+              jsonEncode({
+                'success': true,
+                'data': {
+                  'totalEmployees': 42,
+                  'activeEmployees': 38,
+                  'todayPresent': 30,
+                  'pendingLeaves': 2,
+                  'inactiveStaff': 4,
+                  'checkingCount': 28,
+                  'checkedOutCount': 2,
+                  'resignedLast30Days': 1,
+                },
+              }),
+              200,
+              headers: {'content-type': 'application/json'},
+            ),
+          );
+        }
+        if (path == '/api/hr/employees' || path == '/api/hr/daily-updates') {
+          return slowSecondaryCompleter.future;
+        }
+        return Future.value(
+          http.Response(
+            jsonEncode({'success': true, 'data': []}),
+            200,
+            headers: {'content-type': 'application/json'},
+          ),
+        );
+      });
+
+      final provider = HRProvider();
+      final f1 = provider.fetchDashboardData();
+      final f2 = provider.fetchDashboardData();
+      // Give microtasks time for fast /api/hr/dashboard to resolve
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(dashboardCallCount, 1);
+      expect(provider.hasLoadedApiDashboard, isTrue);
+      expect(provider.isDashboardLoading, isFalse);
+      expect(provider.metricDisplayPlaceholder, isNull);
+      expect(provider.dashboardMetrics.totalStaff, 42);
+
+      slowSecondaryCompleter.complete(
+        http.Response(
+          jsonEncode({'success': true, 'data': []}),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      );
+      final results = await Future.wait([f1, f2]);
+      expect(results, [true, true]);
     });
   });
 }

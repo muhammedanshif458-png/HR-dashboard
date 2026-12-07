@@ -1317,6 +1317,19 @@ class ChatMessage {
     );
   }
 
+  static DateTime? _parseTimestamp(dynamic raw) {
+    if (raw == null) return null;
+    if (raw is DateTime) return raw.toLocal();
+    if (raw is num) {
+      return DateTime.fromMillisecondsSinceEpoch(raw.toInt(), isUtc: true)
+          .toLocal();
+    }
+    final str = raw.toString().trim();
+    if (str.isEmpty) return null;
+    final parsed = DateTime.tryParse(str);
+    return parsed?.toLocal();
+  }
+
   factory ChatMessage.fromJson(Map<String, dynamic> json) {
     // deletedByIds comes back as a JSON list of strings from the backend
     Set<String> deletedBy = {};
@@ -1344,12 +1357,9 @@ class ChatMessage {
       clientMessageId: json['clientMessageId']?.toString(),
       receiverId: json['receiverId']?.toString() ?? '',
       text: json['text'] ?? json['message'] ?? '',
-      timestamp: json['timestamp'] != null
-          ? DateTime.tryParse(json['timestamp'].toString()) ?? DateTime.now()
-          : (json['createdAt'] != null
-              ? DateTime.tryParse(json['createdAt'].toString()) ??
-                  DateTime.now()
-              : DateTime.now()),
+      timestamp: _parseTimestamp(json['timestamp']) ??
+          _parseTimestamp(json['createdAt']) ??
+          DateTime.now(),
       isRead: json['isRead'] == true,
       deletedForEveryone: json['deletedForEveryone'] == true,
       deletedByIds: deletedBy,
@@ -1365,7 +1375,7 @@ class ChatMessage {
         if (clientMessageId != null) 'clientMessageId': clientMessageId,
         'receiverId': receiverId,
         'text': text,
-        'timestamp': timestamp.toIso8601String(),
+        'timestamp': timestamp.toUtc().toIso8601String(),
         'isRead': isRead,
         'deletedForEveryone': deletedForEveryone,
         'deletedByIds': deletedByIds.toList(),

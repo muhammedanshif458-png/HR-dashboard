@@ -2630,7 +2630,8 @@ class _DepartmentChatViewState extends State<DepartmentChatView> {
   }
 
   Widget _buildDateDivider(DateTime dt) {
-    final text = '${dt.day}/${dt.month}/${dt.year}';
+    final local = dt.toLocal();
+    final text = '${local.day}/${local.month}/${local.year}';
 
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 16),
@@ -2733,12 +2734,15 @@ class _DepartmentChatViewState extends State<DepartmentChatView> {
   }
 
   bool _sameDay(DateTime a, DateTime b) {
-    return a.year == b.year && a.month == b.month && a.day == b.day;
+    final la = a.toLocal();
+    final lb = b.toLocal();
+    return la.year == lb.year && la.month == lb.month && la.day == lb.day;
   }
 
   String _formatTime(DateTime dt) {
-    final h = dt.hour.toString().padLeft(2, '0');
-    final m = dt.minute.toString().padLeft(2, '0');
+    final local = dt.toLocal();
+    final h = local.hour.toString().padLeft(2, '0');
+    final m = local.minute.toString().padLeft(2, '0');
     return '$h:$m';
   }
 }

@@ -1931,134 +1931,179 @@ class HRProvider extends ChangeNotifier {
   @visibleForTesting
   void initDepartmentsForTesting() => _initDepartments();
 
+  Future<bool>? _inFlightDashboardFetch;
+
   // --- Live API Sync ---
-  Future<bool> fetchDashboardData() async {
+  Future<bool> fetchDashboardData() {
+    if (_inFlightDashboardFetch != null) {
+      return _inFlightDashboardFetch!;
+    }
+    final future = _executeDashboardFetch();
+    _inFlightDashboardFetch = future;
+    return future;
+  }
+
+  Future<bool> _executeDashboardFetch() async {
     isApiStaffLoading = true;
-    isDashboardLoading = true;
+    if (!hasLoadedApiDashboard || apiDashboardMetrics == null) {
+      isDashboardLoading = true;
+    }
     apiStaffError = '';
     dashboardError = null;
     notifyListeners();
 
     bool syncSuccess = false;
 
-    // 1. Live dashboard statistics from GET /api/hr/dashboard
     try {
-      final metricsRes = await ApiService.getDashboardMetrics()
-          .timeout(const Duration(seconds: 4));
-      if (metricsRes['data'] is Map<String, dynamic>) {
-        apiDashboardMetrics = metricsRes['data'] as Map<String, dynamic>;
-        _applyShiftResponse(apiDashboardMetrics);
-        final rawDashBirthdays = apiDashboardMetrics?['todayBirthdays'];
-        if (rawDashBirthdays is List) {
-          _birthdayFetchGeneration++;
-          todayBirthdays = rawDashBirthdays
-              .whereType<Map>()
-              .map((b) => BirthdayItem.fromJson(Map<String, dynamic>.from(b)))
-              .toList();
-          hasLoadedApiBirthdays = true;
-          _birthdaysLoadedForCompanyDate = _companyDateKey();
-          birthdaysError = null;
-          isBirthdaysLoading = false;
+      // 1. Primary dashboard metrics (clears loading state immediately on arrival)
+      final metricsTask = () async {
+        try {
+          final metricsRes = await ApiService.getDashboardMetrics()
+              .timeout(const Duration(seconds: 6));
+          if (metricsRes['data'] is Map<String, dynamic>) {
+            apiDashboardMetrics = metricsRes['data'] as Map<String, dynamic>;
+            _applyShiftResponse(apiDashboardMetrics);
+            final rawDashBirthdays = apiDashboardMetrics?['todayBirthdays'];
+            if (rawDashBirthdays is List) {
+              _birthdayFetchGeneration++;
+              todayBirthdays = rawDashBirthdays
+                  .whereType<Map>()
+                  .map((b) => BirthdayItem.fromJson(Map<String, dynamic>.from(b)))
+                  .toList();
+              hasLoadedApiBirthdays = true;
+              _birthdaysLoadedForCompanyDate = _companyDateKey();
+              birthdaysError = null;
+              isBirthdaysLoading = false;
+            }
+            final dm = apiDashboardMetrics!;
+            if (dm['pendingLeaves'] is num) {
+              companyPendingLeavesCount = (dm['pendingLeaves'] as num).toInt();
+              _hasLoadedLeaveMetrics = true;
+            }
+            if (dm['approvedLeaves'] is num) {
+              companyApprovedLeavesCount = (dm['approvedLeaves'] as num).toInt();
+            }
+            hasLoadedApiDashboard = true;
+            syncSuccess = true;
+          }
+        } catch (e) {
+          dashboardError = e.toString().replaceFirst('Exception: ', '');
+          if (apiDashboardMetrics == null) {
+            hasLoadedApiDashboard = false;
+          }
+        } finally {
+          isDashboardLoading = false;
+          notifyListeners();
         }
-        hasLoadedApiDashboard = true;
-        syncSuccess = true;
-      }
-    } catch (e) {
-      dashboardError = e.toString().replaceFirst('Exception: ', '');
-      hasLoadedApiDashboard = false;
+      }();
+
+      // 2. Checked-out count
+      final checkedOutTask = () async {
+        try {
+          apiCheckedOutCount = await ApiService.getCheckedOutCount()
+              .timeout(const Duration(seconds: 4));
+        } catch (_) {}
+      }();
+
+      // 3. Employee directory
+      final employeesTask = () async {
+        try {
+          final liveEmployees = await ApiService.getEmployees()
+              .timeout(const Duration(seconds: 6));
+          staffList = liveEmployees;
+          employeeDirectory = liveEmployees;
+          _allEmployeesSnapshot = liveEmployees;
+          hasLoadedApiEmployees = true;
+        } catch (_) {}
+      }();
+
+      // 4. Today & recent attendance
+      final attendanceTask = () async {
+        try {
+          final todayStr = _attendanceDateKey(_kolkataToday());
+          await Future.wait([
+            () async {
+              try {
+                final liveAttendance = await ApiService.getAttendance()
+                    .timeout(const Duration(seconds: 6));
+                apiAttendanceRecords = liveAttendance;
+                attendanceList = liveAttendance;
+                hasLoadedApiAttendance = true;
+              } catch (_) {}
+            }(),
+            () async {
+              try {
+                final todayPage = await ApiService.getAttendancePage(
+                  page: 1,
+                  limit: 100,
+                  date: todayStr,
+                  startDate: todayStr,
+                  endDate: todayStr,
+                ).timeout(const Duration(seconds: 6));
+                apiTodayAttendanceRecords = todayPage.records;
+                hasLoadedTodayAttendance = true;
+              } catch (_) {}
+            }(),
+          ]);
+        } catch (_) {}
+      }();
+
+      // 5. Departments & daily updates
+      final departmentsTask = () async {
+        try {
+          final liveDepts = await ApiService.getDepartments()
+              .timeout(const Duration(seconds: 4));
+          if (liveDepts.isNotEmpty) {
+            departments = DepartmentHelper.deduplicateDepartments(liveDepts);
+          }
+        } catch (_) {}
+      }();
+
+      final updatesTask = () async {
+        try {
+          final updates = await ApiService.getDailyUpdates()
+              .timeout(const Duration(seconds: 4));
+          if (updates.isNotEmpty) {
+            dailyUpdatesList = updates;
+          }
+        } catch (_) {}
+      }();
+
+      // 6. Tasks
+      final tasksTask = () async {
+        try {
+          final taskPage = await ApiService.getTasksPage(page: 1, limit: 100)
+              .timeout(const Duration(seconds: 4));
+          apiTasksList = taskPage.tasks;
+          tasksTotal = taskPage.total;
+          hasLoadedApiTasks = true;
+        } catch (_) {}
+      }();
+
+      // Kick off leave metrics, lists, notifications, shift & balances concurrently
+      await Future.wait([
+        metricsTask,
+        checkedOutTask,
+        employeesTask,
+        attendanceTask,
+        departmentsTask,
+        updatesTask,
+        tasksTask,
+        _fetchLeaveMetrics(),
+        loadLeaves(page: 1),
+        loadSelfLeaveRequests(),
+        loadShiftStatus(silent: true),
+        loadLeaveBalance(silent: true),
+        loadNotifications(forceRefresh: true),
+      ]);
+
+      return syncSuccess && hasLoadedApiDashboard;
+    } finally {
+      isApiStaffLoading = false;
+      isDashboardLoading = false;
+      _inFlightDashboardFetch = null;
+      notifyListeners();
     }
-
-    // 1b. Live checked-out count from GET /api/hr/attendance/checked-out
-    try {
-      apiCheckedOutCount = await ApiService.getCheckedOutCount()
-          .timeout(const Duration(seconds: 4));
-    } catch (_) {}
-
-    // 2. Live employee workforce from GET /api/hr/employees
-    try {
-      final liveEmployees =
-          await ApiService.getEmployees().timeout(const Duration(seconds: 4));
-      staffList = liveEmployees;
-      employeeDirectory = liveEmployees;
-      _allEmployeesSnapshot = liveEmployees;
-      hasLoadedApiEmployees = true;
-    } catch (_) {}
-
-    // 3. Live attendance records from GET /api/hr/attendance
-    try {
-      final todayStr = _attendanceDateKey(_kolkataToday());
-      final liveAttendance =
-          await ApiService.getAttendance().timeout(const Duration(seconds: 4));
-      apiAttendanceRecords = liveAttendance;
-      attendanceList = liveAttendance;
-      hasLoadedApiAttendance = true;
-
-      final todayPage = await ApiService.getAttendancePage(
-        page: 1,
-        limit: 100,
-        date: todayStr,
-        startDate: todayStr,
-        endDate: todayStr,
-      ).timeout(const Duration(seconds: 4));
-      apiTodayAttendanceRecords = todayPage.records;
-      hasLoadedTodayAttendance = true;
-    } catch (_) {}
-
-    // 4. Seed stable leave metrics from dashboard stats (pendingLeaves & approvedLeaves)
-    if (apiDashboardMetrics != null) {
-      final dm = apiDashboardMetrics!;
-      if (dm['pendingLeaves'] is num) {
-        companyPendingLeavesCount = (dm['pendingLeaves'] as num).toInt();
-        _hasLoadedLeaveMetrics = true;
-      }
-      if (dm['approvedLeaves'] is num) {
-        companyApprovedLeavesCount = (dm['approvedLeaves'] as num).toInt();
-      }
-    }
-    // Fetch remaining counts (rejected, on-leave-today) in background.
-    unawaited(_fetchLeaveMetrics());
-    unawaited(loadLeaves(page: 1));
-    unawaited(loadSelfLeaveRequests());
-
-    // 5. Live department roster from GET /api/hr/departments
-    try {
-      final liveDepts =
-          await ApiService.getDepartments().timeout(const Duration(seconds: 4));
-      if (liveDepts.isNotEmpty) {
-        departments = DepartmentHelper.deduplicateDepartments(liveDepts);
-      }
-    } catch (_) {}
-
-    try {
-      final updates = await ApiService.getDailyUpdates();
-      if (updates.isNotEmpty) {
-        dailyUpdatesList = updates;
-      }
-    } catch (_) {}
-
-    // 6. Live tasks from GET /api/hr/tasks
-    try {
-      final taskPage = await ApiService.getTasksPage(page: 1, limit: 100)
-          .timeout(const Duration(seconds: 4));
-      apiTasksList = taskPage.tasks;
-      tasksTotal = taskPage.total;
-      hasLoadedApiTasks = true;
-    } catch (_) {}
-
-    // 7. Live notifications across all categories (leaves, attendance requests,
-    // completed tasks, unresolved payroll conflicts, birthdays, and chat threads)
-    await loadNotifications(forceRefresh: true);
-
-    // 8. Refresh personal shift summary & leave balances (non-fatal)
-    await Future.wait([
-      loadShiftStatus(silent: true),
-      loadLeaveBalance(silent: true),
-    ]);
-
-    isApiStaffLoading = false;
-    isDashboardLoading = false;
-    notifyListeners();
-    return syncSuccess && hasLoadedApiDashboard;
   }
 
   String? birthdaysError;
@@ -3701,6 +3746,11 @@ class HRProvider extends ChangeNotifier {
     _currentScreen = 'login';
     _selectedStaffId = null;
     apiCheckedOutCount = 0;
+    _inFlightDashboardFetch = null;
+    isDashboardLoading = false;
+    hasLoadedApiDashboard = false;
+    dashboardError = null;
+    apiDashboardMetrics = null;
     hasLoadedTodayAttendance = false;
     apiTodayAttendanceRecords = [];
     apiShiftSummary = null;
@@ -5655,7 +5705,10 @@ class HRProvider extends ChangeNotifier {
 
   // --- Computed Getters for Metrics ---
   String? get metricDisplayPlaceholder {
-    if (isDashboardLoading) return '…';
+    if (isDashboardLoading &&
+        (!hasLoadedApiDashboard || apiDashboardMetrics == null)) {
+      return '…';
+    }
     if (dashboardError != null && !hasLoadedApiDashboard) return '—';
     return null;
   }

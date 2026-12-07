@@ -1042,5 +1042,71 @@ void main() {
       expect(provider.getDepartmentUnreadCount('tech'), 1);
       expect(provider.totalUnreadMessages, 1);
     });
+
+    testWidgets(
+        'ChatMessage.fromJson converts UTC timestamps to local time and DepartmentChatView renders local HH:mm',
+        (tester) async {
+      final utcTime = DateTime.utc(2026, 12, 7, 5, 51, 0);
+      final expectedLocal = utcTime.toLocal();
+      final expectedHm =
+          '${expectedLocal.hour.toString().padLeft(2, '0')}:${expectedLocal.minute.toString().padLeft(2, '0')}';
+
+      final parsed = ChatMessage.fromJson({
+        '_id': 'msg_tz_1',
+        'departmentKey': 'tech',
+        'senderId': 'staff_tz_1',
+        'senderName': 'Riya Sharma',
+        'senderRole': 'STAFF',
+        'text': 'Timezone test message',
+        'timestamp': utcTime.toIso8601String(),
+        'isRead': true,
+      });
+
+      expect(parsed.timestamp.isUtc, isFalse);
+      expect(parsed.timestamp, expectedLocal);
+      expect(parsed.toJson()['timestamp'], utcTime.toIso8601String());
+
+      tester.view.physicalSize = const Size(1400, 900);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      ApiService.client = MockClient((request) async {
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'data': [
+              {
+                '_id': 'msg_tz_1',
+                'departmentKey': 'tech',
+                'senderId': 'staff_tz_1',
+                'senderName': 'Riya Sharma',
+                'senderRole': 'STAFF',
+                'text': 'Timezone test message',
+                'timestamp': utcTime.toIso8601String(),
+                'isRead': true,
+              },
+            ],
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final provider = HRProvider();
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChangeNotifierProvider<HRProvider>.value(
+            value: provider,
+            child: const Scaffold(
+              body: DepartmentChatView(departmentKey: 'tech'),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Timezone test message'), findsOneWidget);
+      expect(find.text(expectedHm), findsOneWidget);
+    });
   });
 }

@@ -105,17 +105,23 @@ class _HRDashboardViewState extends State<HRDashboardView>
     WidgetsBinding.instance.addObserver(this);
     _greeting = _calculateGreeting();
     _scheduleNextGreetingUpdate();
-    _fetchCheckedOutCount();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
         final hrProvider = context.read<HRProvider>();
         hrProvider.connectGlobalHrSocket();
         if (!hrProvider.hasLoadedApiDashboard && ApiService.hasToken) {
           hrProvider.fetchDashboardData();
-        } else if (ApiService.hasToken) {
-          unawaited(hrProvider.syncShiftAndDashboardSilent(includeMetrics: true));
-          if (!hrProvider.hasLoadedLeaveBalance) {
-            unawaited(hrProvider.loadLeaveBalance());
+        } else {
+          if (ApiService.hasToken) {
+            unawaited(
+                hrProvider.syncShiftAndDashboardSilent(includeMetrics: true));
+            if (!hrProvider.hasLoadedLeaveBalance) {
+              unawaited(hrProvider.loadLeaveBalance());
+            }
+          }
+          if (hrProvider.apiCheckedOutCount == 0 &&
+              hrProvider.dashboardMetrics.checkedOutCount == 0) {
+            unawaited(_fetchCheckedOutCount());
           }
         }
       }
