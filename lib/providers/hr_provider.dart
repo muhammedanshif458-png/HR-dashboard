@@ -1959,7 +1959,7 @@ class HRProvider extends ChangeNotifier {
       final metricsTask = () async {
         try {
           final metricsRes = await ApiService.getDashboardMetrics()
-              .timeout(const Duration(seconds: 6));
+              .timeout(const Duration(seconds: 5));
           if (metricsRes['data'] is Map<String, dynamic>) {
             apiDashboardMetrics = metricsRes['data'] as Map<String, dynamic>;
             _applyShiftResponse(apiDashboardMetrics);
@@ -1971,6 +1971,7 @@ class HRProvider extends ChangeNotifier {
                   .map((b) => BirthdayItem.fromJson(Map<String, dynamic>.from(b)))
                   .toList();
               hasLoadedApiBirthdays = true;
+              _birthdaysFetchedWithToken = ApiService.hasToken;
               _birthdaysLoadedForCompanyDate = _companyDateKey();
               birthdaysError = null;
               isBirthdaysLoading = false;
@@ -2014,6 +2015,17 @@ class HRProvider extends ChangeNotifier {
           employeeDirectory = liveEmployees;
           _allEmployeesSnapshot = liveEmployees;
           hasLoadedApiEmployees = true;
+          if (!isStaffUser && _allKnownStaffForBirthdays.isNotEmpty) {
+            final localMatches = _computeMatchingLocalBirthdays().today;
+            if (localMatches.isNotEmpty) {
+              todayBirthdays =
+                  _mergeBirthdayLists(todayBirthdays, localMatches);
+              hasLoadedApiBirthdays = true;
+              _birthdaysLoadedForCompanyDate ??= _companyDateKey();
+              birthdaysError = null;
+              isBirthdaysLoading = false;
+            }
+          }
         } catch (_) {}
       }();
 
@@ -2108,8 +2120,31 @@ class HRProvider extends ChangeNotifier {
 
   String? birthdaysError;
   bool hasLoadedApiBirthdays = false;
+  bool _birthdaysFetchedWithToken = false;
   String? _birthdaysLoadedForCompanyDate;
   int _birthdayFetchGeneration = 0;
+
+  void forceResolveStuckBirthdaysLoading() {
+    if (!isBirthdaysLoading) return;
+    _birthdayFetchGeneration++;
+    if (!isStaffUser &&
+        hasLoadedApiEmployees &&
+        _allKnownStaffForBirthdays.isNotEmpty) {
+      final localMatches = _computeMatchingLocalBirthdays().today;
+      if (localMatches.isNotEmpty) {
+        todayBirthdays = _mergeBirthdayLists(todayBirthdays, localMatches);
+      }
+    }
+    isBirthdaysLoading = false;
+    hasLoadedApiBirthdays = true;
+    _birthdaysLoadedForCompanyDate ??= _companyDateKey();
+    if (todayBirthdays.isEmpty) {
+      birthdaysError ??= 'Timed out loading birthdays.';
+    } else {
+      birthdaysError = null;
+    }
+    notifyListeners();
+  }
 
   Future<void> fetchBirthdays({
     bool? isStaff,
@@ -2120,6 +2155,7 @@ class HRProvider extends ChangeNotifier {
     if (!forceRefresh &&
         hasLoadedApiBirthdays &&
         birthdaysError == null &&
+        (!ApiService.hasToken || _birthdaysFetchedWithToken) &&
         (_birthdaysLoadedForCompanyDate == null ||
             _birthdaysLoadedForCompanyDate == _companyDateKey())) {
       return;
@@ -2141,14 +2177,39 @@ class HRProvider extends ChangeNotifier {
             currentUser!.role != 'HR Manager' &&
             currentUser!.role != 'HR');
 
+    Timer? safetyTimer;
+    safetyTimer = Timer(const Duration(seconds: 6), () {
+      if (generation == _birthdayFetchGeneration && isBirthdaysLoading) {
+        if (!effectiveIsStaff &&
+            hasLoadedApiEmployees &&
+            _allKnownStaffForBirthdays.isNotEmpty) {
+          final localMatches = _computeMatchingLocalBirthdays().today;
+          if (localMatches.isNotEmpty) {
+            todayBirthdays = _mergeBirthdayLists(todayBirthdays, localMatches);
+          }
+        }
+        _birthdayFetchGeneration++;
+        isBirthdaysLoading = false;
+        hasLoadedApiBirthdays = true;
+        _birthdaysLoadedForCompanyDate ??= _companyDateKey();
+        if (todayBirthdays.isEmpty && !silent) {
+          birthdaysError ??= 'Timed out loading birthdays.';
+        } else if (todayBirthdays.isNotEmpty) {
+          birthdaysError = null;
+        }
+        notifyListeners();
+      }
+    });
+
     try {
       if (ApiService.hasToken || hasLoadedApiBirthdays) {
         try {
           final result = await ApiService.getCompanyBirthdays(
             isStaff: effectiveIsStaff,
-          ).timeout(const Duration(seconds: 8));
+          ).timeout(const Duration(seconds: 5));
           if (generation != _birthdayFetchGeneration) return;
 
+          _birthdaysFetchedWithToken = ApiService.hasToken;
           if (result['error'] != null) {
             final localMatches = !effectiveIsStaff && hasLoadedApiEmployees
                 ? _computeMatchingLocalBirthdays().today
@@ -2204,6 +2265,7 @@ class HRProvider extends ChangeNotifier {
           todayBirthdays = [];
           upcomingBirthdays = [];
         }
+        _birthdaysFetchedWithToken = false;
         birthdaysError = null;
       }
     } catch (e) {
@@ -2212,8 +2274,11 @@ class HRProvider extends ChangeNotifier {
         birthdaysError = e.toString().replaceFirst('Exception: ', '');
       }
     } finally {
+      safetyTimer.cancel();
       if (generation == _birthdayFetchGeneration) {
         isBirthdaysLoading = false;
+        hasLoadedApiBirthdays = true;
+        _birthdaysLoadedForCompanyDate ??= _companyDateKey();
         notifyListeners();
       }
     }
@@ -3784,6 +3849,7 @@ class HRProvider extends ChangeNotifier {
     isBirthdaysLoading = false;
     birthdaysError = null;
     hasLoadedApiBirthdays = false;
+    _birthdaysFetchedWithToken = false;
     _birthdaysLoadedForCompanyDate = null;
     payrollConflicts = [];
     departmentChatThreads = [];

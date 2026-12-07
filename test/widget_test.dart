@@ -763,6 +763,77 @@ void main() {
     });
 
     testWidgets(
+        'BirthdayCelebrationSection never stays stuck when /api/birthdays/today hangs and falls back to matching local employees or error state',
+        (WidgetTester tester) async {
+      final neverCompleting = Completer<http.Response>();
+      final indiaNow =
+          DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final mm = indiaNow.month.toString().padLeft(2, '0');
+      final dd = indiaNow.day.toString().padLeft(2, '0');
+      const monthNames = [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
+      ];
+      final expectedFormatted = '${monthNames[indiaNow.month - 1]} ${indiaNow.day}';
+
+      ApiService.setTokens(accessToken: 'birthday-hang-token', role: 'HR');
+      addTearDown(() {
+        ApiService.clearTokens();
+        ApiService.client = http.Client();
+      });
+      ApiService.client = MockClient((request) => neverCompleting.future);
+
+      final provider = HRProvider(seedTestData: false);
+      provider.hasLoadedApiEmployees = true;
+      provider.staffList = [
+        Staff.fromJson({
+          '_id': 'emp_hang_fallback',
+          'employeeId': 'EMP888',
+          'firstName': 'Nisha',
+          'lastName': 'Rao',
+          'email': 'nisha@company.com',
+          'department': 'Tech',
+          'designation': 'QA Lead',
+          'status': 'ACTIVE',
+          'dateOfBirth': '1998-$mm-${dd}T00:00:00.000Z',
+        }),
+      ];
+
+      await tester.pumpWidget(ChangeNotifierProvider<HRProvider>.value(
+        value: provider,
+        child: const MaterialApp(
+          home: Scaffold(body: BirthdayCelebrationSection(isHRView: true)),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Loading birthday celebrations...'), findsOneWidget);
+
+      // Advance fake clock past the 5s/6s hard timeout & safety timer
+      await tester.pump(const Duration(seconds: 7));
+      await tester.pump();
+
+      expect(provider.isBirthdaysLoading, isFalse);
+      expect(provider.hasLoadedApiBirthdays, isTrue);
+      expect(find.text('Loading birthday celebrations...'), findsNothing);
+      expect(find.text('🎂 TODAY’S BIRTHDAYS'), findsOneWidget);
+      expect(find.text('🎉 Happy Birthday, Nisha Rao!'), findsOneWidget);
+      expect(find.text('QA Lead • Tech'), findsOneWidget);
+      expect(find.text(expectedFormatted), findsOneWidget);
+    });
+
+    testWidgets(
         'HRDashboardView end-to-end fetches and displays today birthday employee matching current MM-DD after load completes',
         (WidgetTester tester) async {
       tester.view.physicalSize = const Size(1400, 1100);

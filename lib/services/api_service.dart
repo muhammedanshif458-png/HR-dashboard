@@ -611,10 +611,12 @@ class ApiService {
     final uri = Uri.parse('$baseUrl/api/hr/dashboard').replace(
       queryParameters: date == null ? null : {'date': date},
     );
-    final response = await client.get(
-      uri,
-      headers: _headers(),
-    );
+    final response = await client
+        .get(
+          uri,
+          headers: _headers(),
+        )
+        .timeout(const Duration(seconds: 5));
     final dynamic decoded;
     try {
       decoded = jsonDecode(response.body);
@@ -2039,7 +2041,7 @@ class ApiService {
           Uri.parse('$baseUrl$path'),
           headers: _headers(),
         )
-        .timeout(const Duration(seconds: 8));
+        .timeout(const Duration(seconds: 5));
 
     try {
       var response = await fetchEndpoint('/api/birthdays/today');

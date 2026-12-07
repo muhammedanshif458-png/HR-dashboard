@@ -21,6 +21,7 @@ class _BirthdayCelebrationSectionState extends State<BirthdayCelebrationSection>
     with SingleTickerProviderStateMixin {
   late final AnimationController _animationController;
   Timer? _midnightRefreshTimer;
+  Timer? _loadingSafetyTimer;
   final Set<String> _dismissed = {};
 
   @override
@@ -32,14 +33,32 @@ class _BirthdayCelebrationSectionState extends State<BirthdayCelebrationSection>
     )..forward();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) {
-        context.read<HRProvider>().fetchBirthdays(isStaff: !widget.isHRView);
+        _triggerBirthdayLoad();
         _scheduleCompanyMidnightRefresh();
       }
     });
   }
 
+  void _triggerBirthdayLoad({bool forceRefresh = false}) {
+    final provider = context.read<HRProvider>();
+    _armLoadingSafetyTimer();
+    provider.fetchBirthdays(
+      isStaff: !widget.isHRView,
+      forceRefresh: forceRefresh,
+    );
+  }
+
+  void _armLoadingSafetyTimer() {
+    _loadingSafetyTimer?.cancel();
+    _loadingSafetyTimer = Timer(const Duration(seconds: 7), () {
+      if (!mounted) return;
+      context.read<HRProvider>().forceResolveStuckBirthdaysLoading();
+    });
+  }
+
   @override
   void dispose() {
+    _loadingSafetyTimer?.cancel();
     _midnightRefreshTimer?.cancel();
     _animationController.dispose();
     super.dispose();
@@ -69,6 +88,10 @@ class _BirthdayCelebrationSectionState extends State<BirthdayCelebrationSection>
   @override
   Widget build(BuildContext context) {
     final provider = context.watch<HRProvider>();
+    if (!provider.isBirthdaysLoading) {
+      _loadingSafetyTimer?.cancel();
+      _loadingSafetyTimer = null;
+    }
     final birthdays = provider.todayBirthdays
         .where((birthday) => !_dismissed.contains(_keyFor(birthday)))
         .toList();
@@ -98,10 +121,7 @@ class _BirthdayCelebrationSectionState extends State<BirthdayCelebrationSection>
           TextButton(
             onPressed: provider.isBirthdaysLoading
                 ? null
-                : () => provider.fetchBirthdays(
-                      isStaff: !widget.isHRView,
-                      forceRefresh: true,
-                    ),
+                : () => _triggerBirthdayLoad(forceRefresh: true),
             child: const Text('Retry'),
           ),
         ]),
