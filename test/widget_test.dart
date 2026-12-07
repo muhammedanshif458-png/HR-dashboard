@@ -10,6 +10,7 @@ import 'package:ly_hr_dashboard_flutter/providers/hr_provider.dart';
 import 'package:ly_hr_dashboard_flutter/services/api_service.dart';
 import 'package:ly_hr_dashboard_flutter/services/chat_socket_service.dart';
 import 'package:ly_hr_dashboard_flutter/features/auth/login_view.dart';
+import 'package:ly_hr_dashboard_flutter/features/dashboard/hr_dashboard_view.dart';
 import 'package:ly_hr_dashboard_flutter/features/leaves/leave_management_view.dart';
 import 'package:ly_hr_dashboard_flutter/features/attendance/attendance_view.dart';
 import 'package:ly_hr_dashboard_flutter/features/employees/employees_view.dart';
@@ -758,6 +759,162 @@ void main() {
       expect(provider.isBirthdaysLoading, isFalse);
       expect(provider.hasLoadedApiBirthdays, isFalse);
       expect(provider.birthdaysError, isNull);
+    });
+
+    testWidgets(
+        'HRDashboardView end-to-end fetches and displays today birthday employee matching current MM-DD after load completes',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1400, 1100);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        ApiService.clearTokens();
+        ApiService.client = http.Client();
+      });
+
+      final indiaNow =
+          DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final mm = indiaNow.month.toString().padLeft(2, '0');
+      final dd = indiaNow.day.toString().padLeft(2, '0');
+      const monthNames = [
+        'Jan',
+        'Feb',
+        'Mar',
+        'Apr',
+        'May',
+        'Jun',
+        'Jul',
+        'Aug',
+        'Sep',
+        'Oct',
+        'Nov',
+        'Dec',
+      ];
+      final expectedFormatted = '${monthNames[indiaNow.month - 1]} ${indiaNow.day}';
+
+      ApiService.setTokens(accessToken: 'hr_dashboard_bday_verify', role: 'HR');
+      ApiService.client = MockClient((request) async {
+        final path = request.url.path;
+        if (path == '/api/hr/dashboard') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'totalEmployees': 5,
+                'activeEmployees': 5,
+                'todayPresent': 3,
+                'pendingLeaves': 0,
+                'todayBirthdays': [
+                  {
+                    'id': 'emp_bday_e2e',
+                    'employeeId': 'EMP777',
+                    'name': 'Ananya Verma',
+                    'department': 'Tech',
+                    'designation': 'Product Engineer',
+                    'birthdayMonth': indiaNow.month,
+                    'birthdayDay': indiaNow.day,
+                    'birthdayFormatted': expectedFormatted,
+                  },
+                ],
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (path == '/api/birthdays/today') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'date': '${indiaNow.year}-$mm-$dd',
+                'timeZone': 'Asia/Kolkata',
+                'total': 1,
+                'birthdays': [
+                  {
+                    'id': 'emp_bday_e2e',
+                    'employeeId': 'EMP777',
+                    'name': 'Ananya Verma',
+                    'department': 'Tech',
+                    'designation': 'Product Engineer',
+                    'birthdayMonth': indiaNow.month,
+                    'birthdayDay': indiaNow.day,
+                    'birthdayFormatted': expectedFormatted,
+                  },
+                ],
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (path == '/api/hr/employees') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [
+                {
+                  '_id': 'emp_bday_e2e',
+                  'employeeId': 'EMP777',
+                  'firstName': 'Ananya',
+                  'lastName': 'Verma',
+                  'email': 'ananya@company.com',
+                  'department': 'Tech',
+                  'designation': 'Product Engineer',
+                  'status': 'ACTIVE',
+                  'dateOfBirth': '2000-$mm-${dd}T00:00:00.000Z',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (path.endsWith('/leaves/balance') || path.endsWith('/leave-balance')) {
+          return http.Response(
+            jsonEncode({'success': true, 'data': {'balances': {}}}),
+            200,
+          );
+        }
+        return http.Response(
+          jsonEncode({'success': true, 'data': []}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final provider = HRProvider(seedTestData: false);
+      provider.setCurrentUserForTesting(Staff(
+        id: 'emp_hr_1',
+        employeeId: 'EMP001',
+        name: 'HR Admin',
+        email: 'hr@company.com',
+        phoneNumber: '9999999999',
+        department: 'Human Resources',
+        role: 'HR Manager',
+        joinDate: '2024-01-01',
+        status: 'active',
+        onLeaveToday: false,
+        designation: 'HR Lead',
+        workMode: 'Office',
+      ));
+
+      await tester.pumpWidget(ChangeNotifierProvider<HRProvider>.value(
+        value: provider,
+        child: const MaterialApp(home: HRDashboardView()),
+      ));
+      await tester.pumpAndSettle();
+
+      expect(provider.isBirthdaysLoading, isFalse);
+      expect(provider.hasLoadedApiBirthdays, isTrue);
+      expect(provider.todayBirthdays.length, 1);
+      expect(provider.todayBirthdays.first.name, 'Ananya Verma');
+      expect(find.text('Loading birthday celebrations...'), findsNothing);
+      expect(find.text('🎂 TODAY’S BIRTHDAYS'), findsOneWidget);
+      expect(find.text('🎉 Happy Birthday, Ananya Verma!'), findsOneWidget);
+      expect(find.text('Product Engineer • Tech'), findsOneWidget);
+      expect(find.text(expectedFormatted), findsOneWidget);
+      expect(find.byIcon(Icons.cake_outlined), findsOneWidget);
     });
 
     testWidgets('LoginView validates empty inputs before sending request',
