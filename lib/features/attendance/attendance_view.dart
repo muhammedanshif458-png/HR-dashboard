@@ -1879,6 +1879,16 @@ class _AttendanceViewState extends State<AttendanceView> {
                 if (att.totalBreakMinutes > 0)
                   _buildDetailRow(
                       'Total Break Time', '${att.totalBreakMinutes} min'),
+                if (att.hasBreakDataContract)
+                  _buildDetailRow(
+                    'Break Overtime',
+                    att.totalBreakOvertimeMinutes > 0
+                        ? '+${att.totalBreakOvertimeMinutes}m (${att.totalBreakOvertimeMinutes} min over allowance)'
+                        : 'Within limit (0m)',
+                    valueColor: att.totalBreakOvertimeMinutes > 0
+                        ? const Color(0xFFB91C1C)
+                        : const Color(0xFF047857),
+                  ),
                 _buildDetailRow(
                     'Active Break Status',
                     att.isOnBreak
@@ -2033,13 +2043,17 @@ class _AttendanceViewState extends State<AttendanceView> {
 
         // Break Summary Strip
         Container(
+          width: double.infinity,
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(
             color: const Color(0xFFF1F5F9),
             borderRadius: BorderRadius.circular(8),
           ),
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          child: Wrap(
+            alignment: WrapAlignment.spaceBetween,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            spacing: 8,
+            runSpacing: 6,
             children: [
               Text(
                 'Total Shift Break: $totalBreakDisplay',
@@ -2049,9 +2063,45 @@ class _AttendanceViewState extends State<AttendanceView> {
                   color: Color(0xFF334155),
                 ),
               ),
-              Text(
-                '${att.breaks.length} ${att.breaks.length == 1 ? "break recorded" : "breaks recorded"}',
-                style: const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (att.totalBreakOvertimeMinutes > 0) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF2F2),
+                        borderRadius: BorderRadius.circular(10),
+                        border: Border.all(color: const Color(0xFFFECACA)),
+                      ),
+                      child: Text(
+                        'Total Overtime: +${att.totalBreakOvertimeMinutes}m',
+                        style: const TextStyle(
+                          fontSize: 10.5,
+                          fontWeight: FontWeight.w700,
+                          color: Color(0xFFB91C1C),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ] else if (att.breaks.isNotEmpty) ...[
+                    const Text(
+                      'Within limit',
+                      style: TextStyle(
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                        color: Color(0xFF047857),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                  ],
+                  Text(
+                    '${att.breaks.length} ${att.breaks.length == 1 ? "break recorded" : "breaks recorded"}',
+                    style:
+                        const TextStyle(fontSize: 11, color: Color(0xFF64748B)),
+                  ),
+                ],
               ),
             ],
           ),
@@ -2089,6 +2139,12 @@ class _AttendanceViewState extends State<AttendanceView> {
         : (b.durationMinutes > 0
             ? '${b.durationMinutes} min'
             : b.durationDisplay);
+    final allowanceMinutes = b.effectiveAllowanceMinutes;
+    final overtimeMinutes = b.effectiveOvertimeMinutes;
+    final hasOvertime = b.hasOvertime;
+    final limitLabel = b.hasExplicitCategoryOrAllowance
+        ? 'Limit: ${allowanceMinutes}m'
+        : 'Limit: ${allowanceMinutes}m (default)';
 
     return Container(
       margin: const EdgeInsets.only(bottom: 6),
@@ -2097,9 +2153,12 @@ class _AttendanceViewState extends State<AttendanceView> {
         color: isProgress ? const Color(0xFFFFFBEB) : Colors.white,
         borderRadius: BorderRadius.circular(8),
         border: Border.all(
-          color:
-              isProgress ? const Color(0xFFFDE68A) : const Color(0xFFE2E8F0),
-          width: isProgress ? 1.2 : 1.0,
+          color: isProgress
+              ? const Color(0xFFFDE68A)
+              : (hasOvertime
+                  ? const Color(0xFFFECACA)
+                  : const Color(0xFFE2E8F0)),
+          width: (isProgress || hasOvertime) ? 1.2 : 1.0,
         ),
       ),
       child: Column(
@@ -2108,58 +2167,97 @@ class _AttendanceViewState extends State<AttendanceView> {
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              Row(
-                children: [
-                  Icon(
-                    b.breakType.toLowerCase().contains('lunch')
-                        ? Icons.restaurant
-                        : (b.breakType.toLowerCase().contains('tea') ||
-                                b.breakType.toLowerCase().contains('coffee')
-                            ? Icons.coffee
-                            : Icons.pause_circle_outline),
-                    size: 15,
-                    color: isProgress
-                        ? const Color(0xFFB45309)
-                        : const Color(0xFF2563EB),
-                  ),
-                  const SizedBox(width: 6),
-                  Text(
-                    b.breakType,
-                    style: TextStyle(
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
+              Expanded(
+                child: Row(
+                  children: [
+                    Icon(
+                      b.isLunchBreak
+                          ? Icons.restaurant
+                          : (b.isTeaBreak
+                              ? Icons.coffee
+                              : Icons.pause_circle_outline),
+                      size: 15,
                       color: isProgress
-                          ? const Color(0xFF92400E)
-                          : const Color(0xFF0F172A),
+                          ? const Color(0xFFB45309)
+                          : (hasOvertime
+                              ? const Color(0xFFB91C1C)
+                              : const Color(0xFF2563EB)),
+                    ),
+                    const SizedBox(width: 6),
+                    Flexible(
+                      child: Text(
+                        b.breakType,
+                        style: TextStyle(
+                          fontSize: 13,
+                          fontWeight: FontWeight.bold,
+                          color: isProgress
+                              ? const Color(0xFF92400E)
+                              : const Color(0xFF0F172A),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  if (hasOvertime) ...[
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 6, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFEF2F2),
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: const Color(0xFFFECACA),
+                          width: 0.5,
+                        ),
+                      ),
+                      child: Text(
+                        '+${overtimeMinutes}m overtime',
+                        style: const TextStyle(
+                          fontSize: 10,
+                          fontWeight: FontWeight.bold,
+                          color: Color(0xFFB91C1C),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                  ],
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: isProgress
+                          ? const Color(0xFFFEF3C7)
+                          : (hasOvertime
+                              ? const Color(0xFFFEF2F2)
+                              : const Color(0xFFECFDF5)),
+                      borderRadius: BorderRadius.circular(4),
+                      border: Border.all(
+                        color: isProgress
+                            ? const Color(0xFFFCD34D)
+                            : (hasOvertime
+                                ? const Color(0xFFFECACA)
+                                : const Color(0xFFA7F3D0)),
+                        width: 0.5,
+                      ),
+                    ),
+                    child: Text(
+                      isProgress ? 'In Progress' : durationStr,
+                      style: TextStyle(
+                        fontSize: 10,
+                        fontWeight: FontWeight.bold,
+                        color: isProgress
+                            ? const Color(0xFFB45309)
+                            : (hasOvertime
+                                ? const Color(0xFFB91C1C)
+                                : const Color(0xFF047857)),
+                      ),
                     ),
                   ),
                 ],
-              ),
-              Container(
-                padding:
-                    const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
-                decoration: BoxDecoration(
-                  color: isProgress
-                      ? const Color(0xFFFEF3C7)
-                      : const Color(0xFFECFDF5),
-                  borderRadius: BorderRadius.circular(4),
-                  border: Border.all(
-                    color: isProgress
-                        ? const Color(0xFFFCD34D)
-                        : const Color(0xFFA7F3D0),
-                    width: 0.5,
-                  ),
-                ),
-                child: Text(
-                  isProgress ? 'In Progress' : durationStr,
-                  style: TextStyle(
-                    fontSize: 10,
-                    fontWeight: FontWeight.bold,
-                    color: isProgress
-                        ? const Color(0xFFB45309)
-                        : const Color(0xFF047857),
-                  ),
-                ),
               ),
             ],
           ),
@@ -2186,7 +2284,7 @@ class _AttendanceViewState extends State<AttendanceView> {
                       : const Color(0xFF1E293B),
                 ),
               ),
-              if (!isProgress)
+              if (!isProgress) ...[
                 Text(
                   'Duration: $durationStr',
                   style: const TextStyle(
@@ -2195,8 +2293,28 @@ class _AttendanceViewState extends State<AttendanceView> {
                     color: Color(0xFF1E293B),
                   ),
                 ),
+                Text(
+                  limitLabel,
+                  style: const TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w500,
+                    color: Color(0xFF64748B),
+                  ),
+                ),
+              ],
             ],
           ),
+          if (hasOvertime) ...[
+            const SizedBox(height: 4),
+            Text(
+              'Overtime: +${overtimeMinutes}m ($overtimeMinutes min over ${allowanceMinutes}m limit)',
+              style: const TextStyle(
+                fontSize: 11,
+                fontWeight: FontWeight.w700,
+                color: Color(0xFFB91C1C),
+              ),
+            ),
+          ],
           if (b.remarks.isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(
@@ -2212,7 +2330,7 @@ class _AttendanceViewState extends State<AttendanceView> {
     );
   }
 
-  static Widget _buildDetailRow(String label, String value) {
+  static Widget _buildDetailRow(String label, String value, {Color? valueColor}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4.0),
       child: Row(
@@ -2228,10 +2346,10 @@ class _AttendanceViewState extends State<AttendanceView> {
           ),
           Expanded(
             child: Text(value,
-                style: const TextStyle(
+                style: TextStyle(
                     fontSize: 13,
                     fontWeight: FontWeight.w600,
-                    color: Color(0xFF1E293B))),
+                    color: valueColor ?? const Color(0xFF1E293B))),
           ),
         ],
       ),

@@ -479,6 +479,192 @@ void main() {
       expect(find.text('Manish P'), findsWidgets);
       expect(find.text('EMP1099'), findsOneWidget);
     });
+
+    test('calculates tea (15m), lunch (30m), and unclassified fallback break overtime accurately', () {
+      final teaOvertime = AttendanceBreakItem.fromJson({
+        '_id': 'b_tea_ot',
+        'breakType': 'tea_break_1',
+        'breakKey': 'tea_break_1',
+        'startTime': '2026-12-07T04:30:00.000Z',
+        'endTime': '2026-12-07T05:24:00.000Z',
+        'durationMinutes': 54,
+      });
+      expect(teaOvertime.isTeaBreak, isTrue);
+      expect(teaOvertime.effectiveAllowanceMinutes, 15);
+      expect(teaOvertime.effectiveOvertimeMinutes, 39);
+      expect(teaOvertime.hasOvertime, isTrue);
+
+      final lunchOvertime = AttendanceBreakItem.fromJson({
+        '_id': 'b_lunch_ot',
+        'breakType': 'Lunch Break',
+        'breakKey': 'lunch_break',
+        'startTime': '2026-12-07T07:30:00.000Z',
+        'endTime': '2026-12-07T08:15:00.000Z',
+        'durationMinutes': 45,
+      });
+      expect(lunchOvertime.isLunchBreak, isTrue);
+      expect(lunchOvertime.effectiveAllowanceMinutes, 30);
+      expect(lunchOvertime.effectiveOvertimeMinutes, 15);
+      expect(lunchOvertime.hasOvertime, isTrue);
+
+      final withinLimitLunch = AttendanceBreakItem.fromJson({
+        '_id': 'b_lunch_ok',
+        'breakType': 'lunch',
+        'startTime': '2026-12-07T07:30:00.000Z',
+        'endTime': '2026-12-07T08:00:00.000Z',
+        'durationMinutes': 30,
+      });
+      expect(withinLimitLunch.effectiveAllowanceMinutes, 30);
+      expect(withinLimitLunch.effectiveOvertimeMinutes, 0);
+      expect(withinLimitLunch.hasOvertime, isFalse);
+
+      final unclassified = AttendanceBreakItem.fromJson({
+        '_id': 'b_other',
+        'breakType': 'Short Break',
+        'startTime': '2026-12-07T06:00:00.000Z',
+        'endTime': '2026-12-07T06:20:00.000Z',
+        'durationMinutes': 20,
+      });
+      expect(unclassified.hasExplicitCategoryOrAllowance, isFalse);
+      expect(unclassified.effectiveAllowanceMinutes, 15);
+      expect(unclassified.effectiveOvertimeMinutes, 5);
+    });
+
+    testWidgets('displays break overtime for tea_break_1 (15m limit) and lunch_break (30m limit) in Attendance Record Details modal', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      final hrProvider = HRProvider();
+      final att = Attendance.fromJson({
+        '_id': 'att_break_overtime_ui',
+        'employee': {
+          '_id': 'emp_ot_001',
+          'employeeId': 'EMP2024',
+          'firstName': 'Riya',
+          'lastName': 'Menon',
+          'department': 'Tech',
+          'designation': 'QA Engineer',
+        },
+        'date': '2026-12-07T00:00:00.000Z',
+        'checkIn': '2026-12-07T03:30:00.000Z',
+        'checkOut': '2026-12-07T12:30:00.000Z',
+        'status': 'PRESENT',
+        'workedDuration': '7h 21m',
+        'breakDuration': '1h 39m',
+        'totalBreakMinutes': 99,
+        'breaks': [
+          {
+            '_id': 'brk_tea_54',
+            'breakType': 'tea_break_1',
+            'startTime': '2026-12-07T05:00:00.000Z',
+            'endTime': '2026-12-07T05:54:00.000Z',
+            'durationMinutes': 54,
+          },
+          {
+            '_id': 'brk_lunch_45',
+            'breakType': 'lunch_break',
+            'startTime': '2026-12-07T07:30:00.000Z',
+            'endTime': '2026-12-07T08:15:00.000Z',
+            'durationMinutes': 45,
+          },
+        ],
+        'activeBreak': null,
+      });
+
+      hrProvider.apiAttendanceRecords = [att];
+      hrProvider.hasLoadedApiAttendance = true;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChangeNotifierProvider<HRProvider>.value(
+            value: hrProvider,
+            child: const AttendanceView(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('View break details').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Attendance Record Details'), findsOneWidget);
+      expect(find.text('Break Overtime'), findsOneWidget);
+      expect(find.text('+54m (54 min over allowance)'), findsOneWidget);
+      expect(find.text('Total Overtime: +54m'), findsOneWidget);
+      expect(find.text('+39m overtime'), findsOneWidget);
+      expect(find.text('Overtime: +39m (39 min over 15m limit)'), findsOneWidget);
+      expect(find.text('+15m overtime'), findsOneWidget);
+      expect(find.text('Overtime: +15m (15 min over 30m limit)'), findsOneWidget);
+      expect(find.text('Limit: 15m'), findsOneWidget);
+      expect(find.text('Limit: 30m'), findsOneWidget);
+    });
+
+    testWidgets('displays Within limit summary when breaks do not exceed allowance', (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      final hrProvider = HRProvider();
+      final att = Attendance.fromJson({
+        '_id': 'att_break_ok_ui',
+        'employee': {
+          '_id': 'emp_ok_001',
+          'employeeId': 'EMP2025',
+          'firstName': 'Arjun',
+          'lastName': 'Patel',
+          'department': 'Telecalling',
+          'designation': 'Associate',
+        },
+        'date': '2026-12-07T00:00:00.000Z',
+        'checkIn': '2026-12-07T03:30:00.000Z',
+        'checkOut': '2026-12-07T12:30:00.000Z',
+        'status': 'PRESENT',
+        'workedDuration': '8h 23m',
+        'breakDuration': '37m',
+        'totalBreakMinutes': 37,
+        'breaks': [
+          {
+            '_id': 'brk_tea_12',
+            'breakType': 'Tea Break 1',
+            'startTime': '2026-12-07T05:00:00.000Z',
+            'endTime': '2026-12-07T05:12:00.000Z',
+            'durationMinutes': 12,
+          },
+          {
+            '_id': 'brk_lunch_25',
+            'breakType': 'Lunch Break',
+            'startTime': '2026-12-07T07:30:00.000Z',
+            'endTime': '2026-12-07T07:55:00.000Z',
+            'durationMinutes': 25,
+          },
+        ],
+        'activeBreak': null,
+      });
+
+      hrProvider.apiAttendanceRecords = [att];
+      hrProvider.hasLoadedApiAttendance = true;
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: ChangeNotifierProvider<HRProvider>.value(
+            value: hrProvider,
+            child: const AttendanceView(),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('View break details').first);
+      await tester.pumpAndSettle();
+
+      expect(find.text('Break Overtime'), findsOneWidget);
+      expect(find.text('Within limit (0m)'), findsOneWidget);
+      expect(find.text('Within limit'), findsOneWidget);
+      expect(find.textContaining('overtime'), findsNothing);
+      expect(find.text('Limit: 15m'), findsOneWidget);
+      expect(find.text('Limit: 30m'), findsOneWidget);
+    });
   });
 
   group('Date and Department Filters Integration', () {

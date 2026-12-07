@@ -3,19 +3,28 @@ import '../core/department_helper.dart';
 import '../utils/date_time_utils.dart';
 
 class AttendanceBreakItem {
+  static const int teaBreakAllowanceMinutes = 15;
+  static const int lunchBreakAllowanceMinutes = 30;
+
   final String id;
   final String breakType;
+  final String? breakKey;
   final String? startTime;
   final String? endTime;
   final int durationMinutes;
+  final int? allowanceMinutes;
+  final int? overtimeMinutes;
   final String remarks;
 
   const AttendanceBreakItem({
     this.id = '',
     required this.breakType,
+    this.breakKey,
     this.startTime,
     this.endTime,
     this.durationMinutes = 0,
+    this.allowanceMinutes,
+    this.overtimeMinutes,
     this.remarks = '',
   });
 
@@ -36,18 +45,69 @@ class AttendanceBreakItem {
     return '${mins}m';
   }
 
+  String get _normalizedTypeKey =>
+      '${breakKey ?? ''} $breakType'.toLowerCase().trim();
+
+  bool get isLunchBreak => _normalizedTypeKey.contains('lunch');
+
+  bool get isTeaBreak =>
+      !isLunchBreak &&
+      (_normalizedTypeKey.contains('tea') ||
+          _normalizedTypeKey.contains('coffee'));
+
+  bool get hasExplicitCategoryOrAllowance =>
+      isLunchBreak ||
+      isTeaBreak ||
+      (allowanceMinutes != null && allowanceMinutes! > 0);
+
+  /// Allotted minutes for this break (`15m` tea/default, `30m` lunch).
+  int get effectiveAllowanceMinutes {
+    if (allowanceMinutes != null && allowanceMinutes! > 0) {
+      return allowanceMinutes!;
+    }
+    if (isLunchBreak) return lunchBreakAllowanceMinutes;
+    return teaBreakAllowanceMinutes;
+  }
+
+  /// Minutes exceeding [effectiveAllowanceMinutes] for this break.
+  int get effectiveOvertimeMinutes {
+    if (overtimeMinutes != null && overtimeMinutes! > 0) {
+      return overtimeMinutes!;
+    }
+    if (isActive) return 0;
+    return durationMinutes > effectiveAllowanceMinutes
+        ? durationMinutes - effectiveAllowanceMinutes
+        : 0;
+  }
+
+  bool get hasOvertime => effectiveOvertimeMinutes > 0;
+
   factory AttendanceBreakItem.fromJson(Map<String, dynamic> json) {
     final rawDuration = json['durationMinutes'] ?? json['duration'];
     final duration = rawDuration is num
         ? rawDuration.toInt()
         : int.tryParse(rawDuration?.toString() ?? '') ?? 0;
+    final rawAllowance =
+        json['allowanceMinutes'] ?? json['allowedMinutes'] ?? json['quotaMinutes'];
+    final allowance = rawAllowance is num
+        ? rawAllowance.toInt()
+        : int.tryParse(rawAllowance?.toString() ?? '');
+    final rawOvertime = json['overtimeMinutes'] ?? json['overtime'];
+    final overtime = rawOvertime is num
+        ? rawOvertime.toInt()
+        : int.tryParse(rawOvertime?.toString() ?? '');
 
     return AttendanceBreakItem(
       id: (json['_id'] ?? json['id'] ?? json['breakId'] ?? '').toString(),
-      breakType: (json['breakType'] ?? json['type'] ?? 'Break').toString(),
-      startTime: json['startTime']?.toString() ?? json['breakStartedAt']?.toString(),
+      breakType: (json['breakType'] ?? json['type'] ?? json['breakKey'] ?? 'Break')
+          .toString(),
+      breakKey: (json['breakKey'] ?? json['key'])?.toString(),
+      startTime:
+          json['startTime']?.toString() ?? json['breakStartedAt']?.toString(),
       endTime: json['endTime']?.toString(),
       durationMinutes: duration,
+      allowanceMinutes: allowance,
+      overtimeMinutes: overtime,
       remarks: json['remarks']?.toString() ?? '',
     );
   }
@@ -55,9 +115,12 @@ class AttendanceBreakItem {
   Map<String, dynamic> toJson() => {
     'id': id,
     'breakType': breakType,
+    if (breakKey != null) 'breakKey': breakKey,
     'startTime': startTime,
     'endTime': endTime,
     'durationMinutes': durationMinutes,
+    if (allowanceMinutes != null) 'allowanceMinutes': allowanceMinutes,
+    if (overtimeMinutes != null) 'overtimeMinutes': overtimeMinutes,
     'remarks': remarks,
   };
 }
@@ -145,6 +208,11 @@ class Attendance {
           breakStartedAt!.trim().isNotEmpty &&
           breakStartedAt != '—') ||
       breaks.any((b) => b.isActive);
+
+  int get totalBreakOvertimeMinutes =>
+      breaks.fold(0, (sum, b) => sum + b.effectiveOvertimeMinutes);
+
+  int get overtimeBreakCount => breaks.where((b) => b.hasOvertime).length;
 
   AttendanceBreakItem? get currentActiveBreak {
     try {

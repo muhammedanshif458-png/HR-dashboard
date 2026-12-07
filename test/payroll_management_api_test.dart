@@ -1494,6 +1494,229 @@ void main() {
       expect(find.text('Unresolved Person Test'), findsOneWidget);
       expect(find.text('Archive service failed'), findsOneWidget);
     });
+
+    testWidgets(
+        'opening PayrollView auto-loads conflicts immediately without Load Conflicts gate, and returning or staying on Conflicts tab auto-refreshes',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1920, 1080);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        ApiService.clearTokens();
+      });
+
+      ApiService.setToken('test-hr-token');
+      var conflictFetchCount = 0;
+
+      Map<String, dynamic> conflictPayload(String id, String first, String last) => {
+            '_id': id,
+            'employeeId': 'EMP_$id',
+            'employee': {
+              'employeeId': 'EMP_$id',
+              'firstName': first,
+              'lastName': last,
+              'department': 'Tech',
+            },
+            'dateKey': '2026-12-07',
+            'conflictDate': '2026-12-07T00:00:00.000Z',
+            'year': 2026,
+            'month': 12,
+            'conflictType': 'ATTENDANCE_AND_APPROVED_LEAVE',
+            'status': 'UNRESOLVED',
+          };
+
+      ApiService.client = MockClient((request) async {
+        final path = request.url.path;
+        if (path == '/api/hr/payroll/summary') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'year': 2026,
+                'month': 12,
+                'totalEmployees': 1,
+                'totalPayrollExpenditure': 50000,
+                'totalDeductions': 0,
+                'totalNetPayout': 50000,
+                'unresolvedConflictCount': 1,
+                'hasUnresolvedConflicts': true,
+              },
+            }),
+            200,
+          );
+        }
+        if (path == '/api/hr/payroll/employees') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [],
+              'pagination': {'page': 1, 'limit': 50, 'total': 0, 'totalPages': 1},
+            }),
+            200,
+          );
+        }
+        if (path == '/api/hr/payroll/conflicts') {
+          conflictFetchCount++;
+          final items = <Map<String, dynamic>>[
+            conflictPayload('c1', 'Asha', 'Rao'),
+            if (conflictFetchCount >= 2) conflictPayload('c2', 'Vikram', 'Nair'),
+            if (conflictFetchCount >= 3) conflictPayload('c3', 'Neha', 'Verma'),
+          ];
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': items,
+              'pagination': {
+                'page': 1,
+                'limit': 50,
+                'total': items.length,
+                'totalPages': 1,
+                'unresolvedTotal': items.length,
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'success': true, 'data': []}), 200);
+      });
+
+      final provider = HRProvider();
+      await tester.pumpWidget(MaterialApp(
+        home: ChangeNotifierProvider<HRProvider>.value(
+          value: provider,
+          child: const PayrollView(),
+        ),
+      ));
+      await tester.pumpAndSettle();
+
+      // Opening Payroll automatically fetches conflicts without any manual Load Conflicts gate
+      expect(conflictFetchCount, greaterThanOrEqualTo(1));
+      final countAfterOpen = conflictFetchCount;
+
+      await tester.tap(find.text('Conflicts'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('Conflicts not loaded'), findsNothing);
+      expect(find.text('Load Conflicts'), findsNothing);
+      expect(find.text('All'), findsOneWidget);
+      expect(find.text('Unresolved'), findsAtLeastNWidgets(1));
+      expect(find.text('Resolved'), findsAtLeastNWidgets(1));
+      expect(find.text('Clear Resolved'), findsOneWidget);
+      expect(find.text('Refresh'), findsOneWidget);
+      expect(find.text('Asha Rao'), findsOneWidget);
+
+      // Switching away and returning to Conflicts auto-refreshes newly added conflict data
+      await tester.tap(find.text('Payroll Calc'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('Conflicts'));
+      await tester.pumpAndSettle();
+
+      expect(conflictFetchCount, greaterThan(countAfterOpen));
+      expect(find.text('Vikram Nair'), findsOneWidget);
+
+      // Staying on Conflicts tab triggers periodic auto-refresh
+      final countBeforePoll = conflictFetchCount;
+      await tester.pump(const Duration(seconds: 16));
+      await tester.pumpAndSettle();
+
+      expect(conflictFetchCount, greaterThan(countBeforePoll));
+      expect(find.text('Neha Verma'), findsOneWidget);
+    });
+
+    test(
+        'attendance, leave, and payroll mutations trigger automatic conflict refresh',
+        () async {
+      ApiService.setToken('test-hr-token');
+      addTearDown(ApiService.clearTokens);
+
+      var conflictCalls = 0;
+      ApiService.client = MockClient((request) async {
+        final path = request.url.path;
+        if (path == '/api/hr/payroll/conflicts') {
+          conflictCalls++;
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [],
+              'pagination': {
+                'page': 1,
+                'limit': 50,
+                'total': 0,
+                'totalPages': 1,
+                'unresolvedTotal': 0,
+              },
+            }),
+            200,
+          );
+        }
+        if (path == '/api/hr/leaves/leave_1/approve') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                '_id': 'leave_1',
+                'employeeId': 'EMP1',
+                'leaveType': 'Casual',
+                'startDate': '2026-12-07',
+                'endDate': '2026-12-07',
+                'status': 'APPROVED',
+              },
+            }),
+            200,
+          );
+        }
+        if (path == '/api/hr/attendance/check-in') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {'shiftStatus': 'ACTIVE', 'checkInTime': '09:30 AM'},
+            }),
+            200,
+          );
+        }
+        if (path == '/api/hr/payroll/summary') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'year': 2026,
+                'month': 12,
+                'totalEmployees': 0,
+                'totalPayrollExpenditure': 0,
+                'totalDeductions': 0,
+                'totalNetPayout': 0,
+              },
+            }),
+            200,
+          );
+        }
+        return http.Response(jsonEncode({'success': true, 'data': []}), 200);
+      });
+
+      final provider = HRProvider();
+      // While off Payroll screen with unloaded conflicts, mutations mark dirty
+      await provider.approveLeave('leave_1');
+      expect(provider.conflictsNeedRefresh, isTrue);
+      expect(conflictCalls, 0);
+
+      // Entering Payroll screen clears dirty flag via automatic conflict fetch
+      provider.hasLoadedNotifications = true;
+      provider.setScreen('payroll');
+      await Future<void>.delayed(Duration.zero);
+      await Future<void>.delayed(Duration.zero);
+      expect(conflictCalls, 1);
+      expect(provider.conflictsNeedRefresh, isFalse);
+
+      // Subsequent check-in & payroll mutations auto-refresh conflicts immediately
+      await provider.checkInStaff(workMode: 'Office');
+      await Future<void>.delayed(Duration.zero);
+      expect(conflictCalls, greaterThanOrEqualTo(2));
+
+      final beforePayrollLoad = conflictCalls;
+      await provider.loadPayroll();
+      await Future<void>.delayed(Duration.zero);
+      expect(conflictCalls, greaterThan(beforePayrollLoad));
+    });
   });
 
   // ─── 6. Payroll Batch Management API & Provider Tests ──────────────────────

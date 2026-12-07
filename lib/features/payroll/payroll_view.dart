@@ -1,8 +1,10 @@
+import 'dart:async';
 import 'dart:math';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../providers/hr_provider.dart';
+import '../../services/api_service.dart';
 import '../../models/staff.dart';
 import '../../models/hr_models.dart';
 import '../../core/department_helper.dart';
@@ -40,7 +42,7 @@ class PayrollView extends StatefulWidget {
 }
 
 class _PayrollViewState extends State<PayrollView>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   final List<String> _months = [
     'January',
     'February',
@@ -89,12 +91,16 @@ class _PayrollViewState extends State<PayrollView>
       TextEditingController();
   final TextEditingController _paymentRemarksController =
       TextEditingController();
+  bool _didLoadConflictsTab = false;
+  int _lastTabIndex = 0;
+  Timer? _conflictsPollTimer;
   bool _didLoadSalaryPaymentsTab = false;
   bool _didLoadSalaryPaymentHistoryTab = false;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _tabController = TabController(length: 4, vsync: this);
     _tabController.addListener(_handlePayrollTabChange);
     final hrProvider = context.read<HRProvider>();
@@ -102,18 +108,85 @@ class _PayrollViewState extends State<PayrollView>
         TextEditingController(text: hrProvider.payrollSearchQuery);
 
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
       if (!hrProvider.hasLoadedApiPayroll &&
           !hrProvider.isPayrollLoading &&
           hrProvider.payrollError == null) {
         hrProvider.loadPayroll();
+      }
+      if (((!hrProvider.hasLoadedConflicts && ApiService.hasToken) ||
+              hrProvider.conflictsNeedRefresh) &&
+          !hrProvider.isConflictsLoading &&
+          hrProvider.conflictsError == null) {
+        hrProvider.loadConflicts(
+          page: 1,
+          silent: hrProvider.hasLoadedConflicts,
+        );
       }
     });
   }
 
   void _handlePayrollTabChange() {
     if (_tabController.indexIsChanging) return;
-    if (_tabController.index == 2) _loadSalaryPaymentsOnEntry();
-    if (_tabController.index == 3) _loadSalaryPaymentHistoryOnEntry();
+    final currentIndex = _tabController.index;
+    final isReturningToConflicts =
+        _lastTabIndex != 1 && currentIndex == 1 && _didLoadConflictsTab;
+    if (currentIndex == 1) {
+      _loadConflictsOnEntry(isReturning: isReturningToConflicts);
+      _startConflictsPolling();
+    } else {
+      _stopConflictsPolling();
+    }
+    if (currentIndex == 2) _loadSalaryPaymentsOnEntry();
+    if (currentIndex == 3) _loadSalaryPaymentHistoryOnEntry();
+    _lastTabIndex = currentIndex;
+  }
+
+  void _loadConflictsOnEntry({bool isReturning = false}) {
+    final provider = context.read<HRProvider>();
+    _didLoadConflictsTab = true;
+    final shouldRefresh = !provider.hasLoadedConflicts ||
+        provider.conflictsNeedRefresh ||
+        (isReturning && (ApiService.hasToken || provider.conflictsNeedRefresh));
+    if (shouldRefresh &&
+        !provider.isConflictsLoading &&
+        !provider.isArchivingResolvedConflicts) {
+      provider.loadConflicts(
+        page: 1,
+        silent: provider.hasLoadedConflicts,
+      );
+    }
+  }
+
+  void _startConflictsPolling() {
+    _conflictsPollTimer?.cancel();
+    _conflictsPollTimer = Timer.periodic(const Duration(seconds: 15), (_) {
+      if (!mounted || _tabController.index != 1 || !ApiService.hasToken) return;
+      final provider = context.read<HRProvider>();
+      if (provider.isConflictsLoading || provider.isArchivingResolvedConflicts) {
+        return;
+      }
+      provider.loadConflicts(page: provider.conflictsPage, silent: true);
+    });
+  }
+
+  void _stopConflictsPolling() {
+    _conflictsPollTimer?.cancel();
+    _conflictsPollTimer = null;
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed &&
+        mounted &&
+        _tabController.index == 1 &&
+        ApiService.hasToken) {
+      final provider = context.read<HRProvider>();
+      if (!provider.isConflictsLoading &&
+          !provider.isArchivingResolvedConflicts) {
+        provider.loadConflicts(page: provider.conflictsPage, silent: true);
+      }
+    }
   }
 
   void _loadSalaryPaymentsOnEntry() {
@@ -143,6 +216,8 @@ class _PayrollViewState extends State<PayrollView>
 
   @override
   void dispose() {
+    _stopConflictsPolling();
+    WidgetsBinding.instance.removeObserver(this);
     _searchController.dispose();
     _tabController.removeListener(_handlePayrollTabChange);
     _tabController.dispose();
@@ -2027,64 +2102,10 @@ class _PayrollViewState extends State<PayrollView>
                 ),
                 const Divider(height: 1, thickness: 1, color: Color(0xFFF1F5F9)),
 
-                // Table or Empty / Loading Content
-                if (!hrProvider.hasLoadedConflicts &&
-                    !hrProvider.isConflictsLoading)
-                  Padding(
-                    padding: const EdgeInsets.all(48),
-                    child: Center(
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          Icon(Icons.rule_folder_outlined,
-                              size: 48, color: Colors.grey.shade400),
-                          const SizedBox(height: 14),
-                          const Text(
-                            'Conflicts not loaded',
-                            style: TextStyle(
-                              fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 15,
-                              fontWeight: FontWeight.w700,
-                              color: Color(0xFF334155),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          const Text(
-                            'Load conflict discrepancies to audit attendance vs leave records.',
-                            style: TextStyle(
-                              fontFamily: 'Plus Jakarta Sans',
-                              fontSize: 12.5,
-                              color: Color(0xFF64748B),
-                            ),
-                          ),
-                          const SizedBox(height: 16),
-                          ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFF0F172A),
-                              foregroundColor: Colors.white,
-                              padding: const EdgeInsets.symmetric(
-                                  horizontal: 16, vertical: 10),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(8),
-                              ),
-                            ),
-                            onPressed: () =>
-                                hrProvider.loadConflicts(page: 1),
-                            icon: const Icon(Icons.download_rounded, size: 16),
-                            label: const Text(
-                              'Load Conflicts',
-                              style: TextStyle(
-                                fontFamily: 'Plus Jakarta Sans',
-                                fontSize: 13,
-                                fontWeight: FontWeight.w700,
-                              ),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                  )
-                else if (hrProvider.isConflictsLoading &&
+                // Table or Empty / Loading / Error Content
+                if ((hrProvider.isConflictsLoading ||
+                        (!hrProvider.hasLoadedConflicts &&
+                            hrProvider.conflictsError == null)) &&
                     hrProvider.payrollConflicts.isEmpty)
                   const Padding(
                     padding: EdgeInsets.all(48),
@@ -2108,6 +2129,63 @@ class _PayrollViewState extends State<PayrollView>
                               fontSize: 14,
                               fontWeight: FontWeight.w600,
                               color: Color(0xFF64748B),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  )
+                else if (hrProvider.conflictsError != null &&
+                    hrProvider.payrollConflicts.isEmpty)
+                  Padding(
+                    padding: const EdgeInsets.all(48),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(Icons.error_outline_rounded,
+                              size: 48, color: Color(0xFFDC2626)),
+                          const SizedBox(height: 14),
+                          const Text(
+                            'Could not load payroll conflicts.',
+                            style: TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFF0F172A),
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            hrProvider.conflictsError!,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 12.5,
+                              color: Color(0xFF64748B),
+                            ),
+                          ),
+                          const SizedBox(height: 16),
+                          ElevatedButton.icon(
+                            style: ElevatedButton.styleFrom(
+                              backgroundColor: const Color(0xFF0F172A),
+                              foregroundColor: Colors.white,
+                              padding: const EdgeInsets.symmetric(
+                                  horizontal: 16, vertical: 10),
+                              shape: RoundedRectangleBorder(
+                                borderRadius: BorderRadius.circular(8),
+                              ),
+                            ),
+                            onPressed: () =>
+                                hrProvider.loadConflicts(page: 1),
+                            icon: const Icon(Icons.refresh_rounded, size: 16),
+                            label: const Text(
+                              'Retry',
+                              style: TextStyle(
+                                fontFamily: 'Plus Jakarta Sans',
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
                             ),
                           ),
                         ],

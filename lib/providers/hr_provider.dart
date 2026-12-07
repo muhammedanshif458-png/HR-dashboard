@@ -239,6 +239,7 @@ class HRProvider extends ChangeNotifier {
       await loadLeaves(page: 1);
       if (_hasLoadedLeaveMetrics) unawaited(_fetchLeaveMetrics());
       if (ApiService.hasToken) unawaited(loadLeaveBalance(silent: true));
+      _refreshPayrollConflictsAfterMutation();
       return true;
     } catch (e) {
       leavesError = e.toString().replaceFirst('Exception: ', '');
@@ -263,6 +264,7 @@ class HRProvider extends ChangeNotifier {
       await loadLeaves(page: 1);
       if (_hasLoadedLeaveMetrics) unawaited(_fetchLeaveMetrics());
       if (ApiService.hasToken) unawaited(loadLeaveBalance(silent: true));
+      _refreshPayrollConflictsAfterMutation();
       return true;
     } catch (e) {
       leavesError = e.toString().replaceFirst('Exception: ', '');
@@ -1788,6 +1790,7 @@ class HRProvider extends ChangeNotifier {
   int conflictsTotalPages = 1;
   int conflictsUnresolvedTotal = 0;
   bool hasLoadedConflicts = false;
+  bool conflictsNeedRefresh = false;
   int _conflictsRequestVersion = 0;
   String conflictsStatusFilter = 'all';
 
@@ -3048,6 +3051,7 @@ class HRProvider extends ChangeNotifier {
           unawaited(loadLeaveBalance(silent: true));
         }
       }
+      _refreshPayrollConflictsAfterMutation();
       isProcessingAction = false;
       notifyListeners();
       return true;
@@ -3170,6 +3174,7 @@ class HRProvider extends ChangeNotifier {
           unawaited(loadLeaveBalance(silent: true));
         }
       }
+      _refreshPayrollConflictsAfterMutation();
       isProcessingAction = false;
       notifyListeners();
       return true;
@@ -3878,6 +3883,13 @@ class HRProvider extends ChangeNotifier {
     _birthdaysFetchedWithToken = false;
     _birthdaysLoadedForCompanyDate = null;
     payrollConflicts = [];
+    hasLoadedConflicts = false;
+    conflictsNeedRefresh = false;
+    conflictsTotal = 0;
+    conflictsUnresolvedTotal = 0;
+    conflictsError = null;
+    conflictsArchiveError = null;
+    isConflictsLoading = false;
     departmentChatThreads = [];
     _loadedApiDepartmentChatKeys.clear();
     loginError = '';
@@ -3909,6 +3921,12 @@ class HRProvider extends ChangeNotifier {
     _currentScreen = screen;
     if (screen == 'departments') {
       fetchDepartments();
+    }
+    if (screen == 'payroll' &&
+        !isStaffUser &&
+        ApiService.hasToken &&
+        (!hasLoadedConflicts || conflictsNeedRefresh)) {
+      unawaited(loadConflicts(page: 1, silent: hasLoadedConflicts));
     }
     if (!isStaffUser && ApiService.hasToken) {
       ensureNotificationsLoaded();
@@ -5508,6 +5526,7 @@ class HRProvider extends ChangeNotifier {
           loadAttendance(),
         ]);
       }
+      _refreshPayrollConflictsAfterMutation();
       return true;
     } catch (e) {
       final errorMessage = e.toString().replaceFirst('Exception: ', '');
@@ -5545,6 +5564,7 @@ class HRProvider extends ChangeNotifier {
           loadAttendance(),
         ]);
       }
+      _refreshPayrollConflictsAfterMutation();
       return true;
     } catch (e) {
       staffAttendanceError = e.toString().replaceFirst('Exception: ', '');
@@ -5707,6 +5727,7 @@ class HRProvider extends ChangeNotifier {
         loadLeaveBalance(silent: true),
         loadNotifications(forceRefresh: true),
       ]);
+      _refreshPayrollConflictsAfterMutation();
       notifyListeners();
       return true;
     } catch (e) {
@@ -6974,6 +6995,7 @@ class HRProvider extends ChangeNotifier {
 
     _applyShiftResponse(data);
     staffAttendanceError = null;
+    _refreshPayrollConflictsAfterMutation();
     notifyListeners();
   }
 
@@ -7039,6 +7061,7 @@ class HRProvider extends ChangeNotifier {
     if (ApiService.hasToken) {
       unawaited(loadLeaveBalance(silent: true));
     }
+    _refreshPayrollConflictsAfterMutation();
 
     notifyListeners();
   }
@@ -7098,6 +7121,7 @@ class HRProvider extends ChangeNotifier {
     if (ApiService.hasToken) {
       unawaited(loadLeaveBalance(silent: true));
     }
+    _refreshPayrollConflictsAfterMutation();
 
     notifyListeners();
   }
@@ -7542,9 +7566,14 @@ class HRProvider extends ChangeNotifier {
     if (payrollMonth == month) return;
     payrollMonth = month;
     payrollPage = 1;
+    conflictsPage = 1;
+    conflictsNeedRefresh = true;
     notifyListeners();
     if (hasLoadedApiPayroll) {
       loadPayroll();
+    }
+    if (hasLoadedConflicts) {
+      unawaited(loadConflicts(page: 1));
     }
   }
 
@@ -7552,9 +7581,14 @@ class HRProvider extends ChangeNotifier {
     if (payrollYear == year) return;
     payrollYear = year;
     payrollPage = 1;
+    conflictsPage = 1;
+    conflictsNeedRefresh = true;
     notifyListeners();
     if (hasLoadedApiPayroll) {
       loadPayroll();
+    }
+    if (hasLoadedConflicts) {
+      unawaited(loadConflicts(page: 1));
     }
   }
 
@@ -7562,9 +7596,14 @@ class HRProvider extends ChangeNotifier {
     if (payrollDepartment == dept) return;
     payrollDepartment = dept;
     payrollPage = 1;
+    conflictsPage = 1;
+    conflictsNeedRefresh = true;
     notifyListeners();
     if (hasLoadedApiPayroll) {
       loadPayroll();
+    }
+    if (hasLoadedConflicts) {
+      unawaited(loadConflicts(page: 1));
     }
   }
 
@@ -7838,6 +7877,7 @@ class HRProvider extends ChangeNotifier {
           loadSalaryPaymentHistory(page: salaryPaymentHistoryPage),
       ];
       await Future.wait(refreshes);
+      _refreshPayrollConflictsAfterMutation();
       return true;
     } catch (e) {
       isMarkSalaryPaymentLoading = false;
@@ -7915,6 +7955,7 @@ class HRProvider extends ChangeNotifier {
       payrollError = null;
       isPayrollLoading = false;
       notifyListeners();
+      _refreshPayrollConflictsAfterMutation();
     } catch (e) {
       if (_payrollRequestVersion != currentVersion) return;
       isPayrollLoading = false;
@@ -8181,6 +8222,7 @@ class HRProvider extends ChangeNotifier {
       }
       isDraftBatchLoading = false;
       notifyListeners();
+      _refreshPayrollConflictsAfterMutation();
     } catch (e) {
       isDraftBatchLoading = false;
       draftBatchError = e.toString().replaceFirst('Exception: ', '');
@@ -8188,12 +8230,23 @@ class HRProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> loadConflicts({int? page}) async {
+  void _refreshPayrollConflictsAfterMutation() {
+    conflictsNeedRefresh = true;
+    hasLoadedNotificationConflicts = false;
+    if (!ApiService.hasToken) return;
+    if (hasLoadedConflicts || _currentScreen == 'payroll') {
+      unawaited(loadConflicts(page: 1, silent: hasLoadedConflicts));
+    }
+  }
+
+  Future<void> loadConflicts({int? page, bool silent = false}) async {
     final targetPage = page ?? conflictsPage;
     conflictsPage = targetPage;
-    isConflictsLoading = true;
-    conflictsError = null;
-    notifyListeners();
+    if (!silent || !hasLoadedConflicts) {
+      isConflictsLoading = true;
+      conflictsError = null;
+      notifyListeners();
+    }
     final version = ++_conflictsRequestVersion;
     try {
       final result = await ApiService.getPayrollConflicts(
@@ -8211,6 +8264,8 @@ class HRProvider extends ChangeNotifier {
       conflictsPage = result.page;
       conflictsUnresolvedTotal = result.unresolvedTotal;
       hasLoadedConflicts = true;
+      conflictsNeedRefresh = false;
+      conflictsError = null;
       if (conflictsStatusFilter == 'all' &&
           payrollDepartment == 'all' &&
           targetPage == 1) {
@@ -8224,7 +8279,9 @@ class HRProvider extends ChangeNotifier {
     } catch (e) {
       if (_conflictsRequestVersion != version) return;
       isConflictsLoading = false;
-      conflictsError = e.toString().replaceFirst('Exception: ', '');
+      if (!silent || !hasLoadedConflicts) {
+        conflictsError = e.toString().replaceFirst('Exception: ', '');
+      }
       notifyListeners();
     }
   }
@@ -8288,6 +8345,7 @@ class HRProvider extends ChangeNotifier {
       activeDraftBatch = batch;
       isDraftBatchLoading = false;
       notifyListeners();
+      _refreshPayrollConflictsAfterMutation();
       return true;
     } catch (e) {
       isDraftBatchLoading = false;
@@ -8322,6 +8380,7 @@ class HRProvider extends ChangeNotifier {
       isDraftBatchLoading = false;
       notifyListeners();
       await loadBatchHistory(page: 1);
+      _refreshPayrollConflictsAfterMutation();
       return true;
     } catch (e) {
       isDraftBatchLoading = false;
@@ -8416,7 +8475,7 @@ class HRProvider extends ChangeNotifier {
     conflictsStatusFilter = status;
     conflictsPage = 1;
     notifyListeners();
-    if (hasLoadedConflicts) loadConflicts(page: 1);
+    loadConflicts(page: 1);
   }
 
   // --- Reports & Analytics Actions & Loaders (Screen 12 API Integration) ---
