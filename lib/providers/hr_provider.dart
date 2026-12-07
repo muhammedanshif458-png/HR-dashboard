@@ -2129,6 +2129,12 @@ class HRProvider extends ChangeNotifier {
   String? _birthdaysLoadedForCompanyDate;
   int _birthdayFetchGeneration = 0;
 
+  @visibleForTesting
+  DateTime Function()? birthdayNowProvider;
+
+  DateTime _birthdayToday() =>
+      birthdayNowProvider != null ? birthdayNowProvider!() : _kolkataToday();
+
   void forceResolveStuckBirthdaysLoading() {
     if (!isBirthdaysLoading) return;
     _birthdayFetchGeneration++;
@@ -2167,8 +2173,7 @@ class HRProvider extends ChangeNotifier {
     }
 
     final generation = ++_birthdayFetchGeneration;
-    final shouldShowSpinner =
-        !silent && !hasLoadedApiBirthdays && todayBirthdays.isEmpty;
+    final shouldShowSpinner = !silent && todayBirthdays.isEmpty;
     if (shouldShowSpinner) {
       isBirthdaysLoading = true;
     }
@@ -2290,15 +2295,30 @@ class HRProvider extends ChangeNotifier {
   }
 
   String _companyDateKey() {
-    final indiaNow =
-        DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
-    return '${indiaNow.year}-${indiaNow.month}-${indiaNow.day}';
+    final today = _birthdayToday();
+    return '${today.year}-${today.month}-${today.day}';
   }
 
   List<Staff> get _allKnownStaffForBirthdays {
-    if (staffList.isNotEmpty) return staffList;
-    if (employeeDirectory.isNotEmpty) return employeeDirectory;
-    return _allEmployeesSnapshot;
+    final merged = <Staff>[];
+    final seen = <String>{};
+    for (final list in [
+      employeeDirectory,
+      _allEmployeesSnapshot,
+      staffList,
+    ]) {
+      for (final s in list) {
+        final key = s.id.trim().isNotEmpty
+            ? 'id:${s.id.trim()}'
+            : (s.employeeId.trim().isNotEmpty
+                ? 'emp:${s.employeeId.trim().toUpperCase()}'
+                : 'email:${s.email.trim().toLowerCase()}');
+        if (seen.add(key)) {
+          merged.add(s);
+        }
+      }
+    }
+    return merged;
   }
 
   List<BirthdayItem> _mergeBirthdayLists(
@@ -2338,7 +2358,7 @@ class HRProvider extends ChangeNotifier {
 
   ({List<BirthdayItem> today, List<BirthdayItem> upcoming})
       _computeMatchingLocalBirthdays() {
-    final now = _kolkataToday();
+    final now = _birthdayToday();
     final todayList = <BirthdayItem>[];
     final upcomingList = <BirthdayItem>[];
     const monthNames = [
@@ -2361,6 +2381,7 @@ class HRProvider extends ChangeNotifier {
       final statusLower = staff.status.trim().toLowerCase();
       if (statusLower == 'resigned' ||
           statusLower == 'inactive' ||
+          statusLower == 'terminated' ||
           statusLower == 'deleted') {
         continue;
       }

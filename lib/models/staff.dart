@@ -118,6 +118,17 @@ class Staff {
     );
   }
 
+  static ({int year, int month, int day})? _validatedCalendarParts(
+      int? y, int? m, int? d) {
+    if (y == null || m == null || d == null) return null;
+    if (m < 1 || m > 12 || d < 1 || d > 31) return null;
+    final candidate = DateTime.utc(y, m, d);
+    if (candidate.year != y || candidate.month != m || candidate.day != d) {
+      return null;
+    }
+    return (year: y, month: m, day: d);
+  }
+
   /// Parses ISO (`YYYY-MM-DD`, `YYYY-MM-DDTHH:mm:ss...`), slash, or DD-MM-YYYY
   /// calendar dates without timezone day-shift bugs.
   static ({int year, int month, int day})? parseCalendarDateParts(String raw) {
@@ -125,56 +136,35 @@ class Staff {
     if (trimmed.isEmpty) return null;
 
     final isoDateMatch = RegExp(
-      r'^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|T00:00:00(?:\.\d+)?Z?$|\s+00:00:00$)',
+      r'^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|T00:00:00(?:\.\d+)?Z?$|[T\s]\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$)',
       caseSensitive: false,
     ).firstMatch(trimmed);
     if (isoDateMatch != null) {
-      final y = int.tryParse(isoDateMatch.group(1)!);
-      final m = int.tryParse(isoDateMatch.group(2)!);
-      final d = int.tryParse(isoDateMatch.group(3)!);
-      if (y != null &&
-          m != null &&
-          d != null &&
-          m >= 1 &&
-          m <= 12 &&
-          d >= 1 &&
-          d <= 31) {
-        return (year: y, month: m, day: d);
-      }
+      return _validatedCalendarParts(
+        int.tryParse(isoDateMatch.group(1)!),
+        int.tryParse(isoDateMatch.group(2)!),
+        int.tryParse(isoDateMatch.group(3)!),
+      );
     }
 
     final dmyMatch = RegExp(r'^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})$')
         .firstMatch(trimmed);
     if (dmyMatch != null) {
-      final d = int.tryParse(dmyMatch.group(1)!);
-      final m = int.tryParse(dmyMatch.group(2)!);
-      final y = int.tryParse(dmyMatch.group(3)!);
-      if (y != null &&
-          m != null &&
-          d != null &&
-          m >= 1 &&
-          m <= 12 &&
-          d >= 1 &&
-          d <= 31) {
-        return (year: y, month: m, day: d);
-      }
+      return _validatedCalendarParts(
+        int.tryParse(dmyMatch.group(3)!),
+        int.tryParse(dmyMatch.group(2)!),
+        int.tryParse(dmyMatch.group(1)!),
+      );
     }
 
     final ymdSlash = RegExp(r'^(\d{4})/(\d{1,2})/(\d{1,2})$')
         .firstMatch(trimmed);
     if (ymdSlash != null) {
-      final y = int.tryParse(ymdSlash.group(1)!);
-      final m = int.tryParse(ymdSlash.group(2)!);
-      final d = int.tryParse(ymdSlash.group(3)!);
-      if (y != null &&
-          m != null &&
-          d != null &&
-          m >= 1 &&
-          m <= 12 &&
-          d >= 1 &&
-          d <= 31) {
-        return (year: y, month: m, day: d);
-      }
+      return _validatedCalendarParts(
+        int.tryParse(ymdSlash.group(1)!),
+        int.tryParse(ymdSlash.group(2)!),
+        int.tryParse(ymdSlash.group(3)!),
+      );
     }
 
     final parsed = DateTime.tryParse(trimmed);

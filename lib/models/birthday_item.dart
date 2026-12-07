@@ -1,3 +1,5 @@
+import 'staff.dart';
+
 class BirthdayItem {
   final String id;
   final String employeeId;
@@ -26,20 +28,63 @@ class BirthdayItem {
   });
 
   factory BirthdayItem.fromJson(Map<String, dynamic> json) {
+    final first = (json['firstName'] ?? '').toString().trim();
+    final last = (json['lastName'] ?? '').toString().trim();
+    final rawName = (json['name'] ?? '').toString().trim();
+    final resolvedName = rawName.isNotEmpty
+        ? rawName
+        : (first.isNotEmpty || last.isNotEmpty
+            ? '$first $last'.trim()
+            : (json['employeeId']?.toString() ?? ''));
+
+    final rawDob = json['dateOfBirth'] ?? json['dob'];
+    final dobParts = rawDob != null
+        ? Staff.parseCalendarDateParts(rawDob.toString())
+        : null;
+
+    final month = (json['birthdayMonth'] is num)
+        ? (json['birthdayMonth'] as num).toInt()
+        : (int.tryParse(json['birthdayMonth']?.toString() ?? '') ??
+            dobParts?.month ??
+            1);
+    final day = (json['birthdayDay'] is num)
+        ? (json['birthdayDay'] as num).toInt()
+        : (int.tryParse(json['birthdayDay']?.toString() ?? '') ??
+            dobParts?.day ??
+            1);
+
+    const monthNames = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final rawFormatted = json['birthdayFormatted']?.toString().trim() ?? '';
+    final hasCalendarSource = json['birthdayMonth'] != null || dobParts != null;
+    final formatted = rawFormatted.isNotEmpty
+        ? rawFormatted
+        : (hasCalendarSource && month >= 1 && month <= 12
+            ? '${monthNames[month - 1]} $day'
+            : '');
+
     return BirthdayItem(
       id: json['id']?.toString() ?? json['_id']?.toString() ?? '',
       employeeId: json['employeeId']?.toString() ?? '',
-      name: json['name']?.toString() ?? '',
+      name: resolvedName,
       department: json['department']?.toString() ?? 'Unassigned',
       designation: json['designation']?.toString() ?? '',
       profileImage: json['profileImage']?.toString(),
-      birthdayFormatted: json['birthdayFormatted']?.toString() ?? '',
-      birthdayMonth: (json['birthdayMonth'] is num)
-          ? (json['birthdayMonth'] as num).toInt()
-          : (int.tryParse(json['birthdayMonth']?.toString() ?? '1') ?? 1),
-      birthdayDay: (json['birthdayDay'] is num)
-          ? (json['birthdayDay'] as num).toInt()
-          : (int.tryParse(json['birthdayDay']?.toString() ?? '1') ?? 1),
+      birthdayFormatted: formatted,
+      birthdayMonth: month,
+      birthdayDay: day,
       daysUntil: (json['daysUntil'] is num)
           ? (json['daysUntil'] as num).toInt()
           : (int.tryParse(json['daysUntil']?.toString() ?? '0') ?? 0),

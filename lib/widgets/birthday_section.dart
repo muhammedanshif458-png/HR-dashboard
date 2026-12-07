@@ -96,9 +96,7 @@ class _BirthdayCelebrationSectionState extends State<BirthdayCelebrationSection>
         .where((birthday) => !_dismissed.contains(_keyFor(birthday)))
         .toList();
 
-    if (provider.isBirthdaysLoading &&
-        !provider.hasLoadedApiBirthdays &&
-        provider.todayBirthdays.isEmpty) {
+    if (provider.isBirthdaysLoading && provider.todayBirthdays.isEmpty) {
       return _statusCard(
         child: const Row(children: [
           SizedBox(
@@ -127,7 +125,28 @@ class _BirthdayCelebrationSectionState extends State<BirthdayCelebrationSection>
         ]),
       );
     }
-    if (birthdays.isEmpty) return const SizedBox.shrink();
+    if (provider.todayBirthdays.isNotEmpty && birthdays.isEmpty) {
+      return const SizedBox.shrink();
+    }
+    if (birthdays.isEmpty) {
+      return _statusCard(
+        child: const Row(children: [
+          Icon(Icons.cake_outlined, size: 18, color: Color(0xFFBE185D)),
+          SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'No birthdays today.',
+              style: TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF64748B),
+              ),
+            ),
+          ),
+        ]),
+      );
+    }
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
