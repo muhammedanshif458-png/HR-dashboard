@@ -5,6 +5,26 @@ import '../models/staff.dart';
 import '../core/department_helper.dart';
 
 class Modals {
+  static String? _normalizeDobToIso(String? raw) {
+    final trimmed = raw?.trim() ?? '';
+    if (trimmed.isEmpty) return '';
+    final parts = Staff.parseCalendarDateParts(trimmed);
+    if (parts == null) return null;
+    final utcDate = DateTime.utc(parts.year, parts.month, parts.day);
+    if (utcDate.year != parts.year ||
+        utcDate.month != parts.month ||
+        utcDate.day != parts.day) {
+      return null;
+    }
+    final now = DateTime.now();
+    final today = DateTime.utc(now.year, now.month, now.day);
+    if (utcDate.isAfter(today)) return null;
+    final y = parts.year.toString().padLeft(4, '0');
+    final m = parts.month.toString().padLeft(2, '0');
+    final d = parts.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
+  }
+
   static void showAddStaffModal(BuildContext context) {
     final formKey = GlobalKey<FormState>();
     String name = '';
@@ -18,6 +38,7 @@ class Modals {
     String effectiveDate = DateTime.now().toString().substring(0, 10);
     int paidLeaveAllowance = 1;
     String dateOfBirth = '';
+    int dobPickerVersion = 0;
     String password = '';
     bool obscurePassword = true;
     bool obscureConfirmPassword = true;
@@ -279,9 +300,9 @@ class Modals {
                                 children: [
                                   fieldLabel('Date of Birth'),
                                   TextFormField(
-                                    key: ValueKey('staff_dob_$dateOfBirth'),
+                                    key: ValueKey('staff_dob_$dobPickerVersion'),
                                     initialValue: dateOfBirth,
-                                    readOnly: true,
+                                    onChanged: (val) => dateOfBirth = val,
                                     style: const TextStyle(
                                       fontFamily: 'Plus Jakarta Sans',
                                       fontSize: 13.5,
@@ -290,49 +311,70 @@ class Modals {
                                     ),
                                     decoration: inputDecor(
                                       labelForFinder: 'Date of Birth',
-                                      hintText: 'mm/dd/yyyy',
+                                      hintText: 'YYYY-MM-DD or DD/MM/YYYY',
                                       prefixIcon:
                                           Icons.calendar_today_outlined,
                                       helperText:
                                           'Optional - only month & day shown to staff',
+                                      suffixIcon: IconButton(
+                                        tooltip: 'Pick date of birth',
+                                        icon: const Icon(
+                                          Icons.edit_calendar_outlined,
+                                          size: 18,
+                                          color: Color(0xFF64748B),
+                                        ),
+                                        onPressed: () async {
+                                          final today = DateTime.now();
+                                          final parsedParts =
+                                              Staff.parseCalendarDateParts(
+                                                  dateOfBirth);
+                                          final currentDob = parsedParts != null
+                                              ? DateTime(
+                                                  parsedParts.year,
+                                                  parsedParts.month,
+                                                  parsedParts.day,
+                                                )
+                                              : null;
+                                          final initialDate =
+                                              currentDob != null &&
+                                                      !currentDob.isAfter(today)
+                                                  ? currentDob
+                                                  : DateTime(1995, 1, 1);
+                                          final picked = await showDatePicker(
+                                            context: context,
+                                            initialDate: initialDate,
+                                            firstDate: DateTime(1900),
+                                            lastDate: today,
+                                          );
+                                          if (picked != null) {
+                                            final y = picked.year
+                                                .toString()
+                                                .padLeft(4, '0');
+                                            final m = picked.month
+                                                .toString()
+                                                .padLeft(2, '0');
+                                            final d = picked.day
+                                                .toString()
+                                                .padLeft(2, '0');
+                                            setState(() {
+                                              dateOfBirth = '$y-$m-$d';
+                                              dobPickerVersion++;
+                                            });
+                                          }
+                                        },
+                                      ),
                                     ),
-                                    onTap: () async {
-                                      final today = DateTime.now();
-                                      final currentDob =
-                                          DateTime.tryParse(dateOfBirth);
-                                      final initialDate = currentDob != null &&
-                                              !currentDob.isAfter(today)
-                                          ? currentDob
-                                          : DateTime(1995, 1, 1);
-                                      final picked = await showDatePicker(
-                                        context: context,
-                                        initialDate: initialDate,
-                                        firstDate: DateTime(1900),
-                                        lastDate: today,
-                                      );
-                                      if (picked != null) {
-                                        setState(() => dateOfBirth = picked
-                                            .toIso8601String()
-                                            .substring(0, 10));
-                                      }
+                                    onSaved: (val) {
+                                      final normalized = _normalizeDobToIso(val);
+                                      dateOfBirth = normalized ??
+                                          (val?.trim() ?? '');
                                     },
-                                    onSaved: (val) =>
-                                        dateOfBirth = val?.trim() ?? '',
                                     validator: (val) {
-                                      if (val == null || val.trim().isEmpty)
+                                      if (val == null || val.trim().isEmpty) {
                                         return null;
-                                      final parts = val.trim().split('-');
-                                      if (parts.length != 3) {
-                                        return 'Use YYYY-MM-DD format';
                                       }
-                                      final parsed =
-                                          DateTime.tryParse(val.trim());
-                                      if (parsed == null ||
-                                          parsed
-                                                  .toIso8601String()
-                                                  .substring(0, 10) !=
-                                              val.trim()) {
-                                        return 'Invalid date';
+                                      if (_normalizeDobToIso(val) == null) {
+                                        return 'Use YYYY-MM-DD or DD/MM/YYYY';
                                       }
                                       return null;
                                     },
@@ -1988,30 +2030,22 @@ class _EditStaffDialogState extends State<_EditStaffDialog> {
                           color: Color(0xFF0F172A),
                         ),
                         decoration: _underlineInputDecor(
-                          hintText: 'YYYY-MM-DD',
+                          hintText: 'YYYY-MM-DD or DD/MM/YYYY',
                           suffixIcon: const Icon(Icons.cake_outlined,
                               size: 18, color: Color(0xFF64748B)),
                           helperText:
                               'Optional - only month & day shown to staff',
                         ),
-                        onSaved: (val) => _dateOfBirth = val?.trim() ?? '',
+                        onSaved: (val) {
+                          final normalized = Modals._normalizeDobToIso(val);
+                          _dateOfBirth = normalized ?? (val?.trim() ?? '');
+                        },
                         validator: (val) {
                           if (val == null || val.trim().isEmpty) {
                             return null;
                           }
-                          final parts = val.trim().split('-');
-                          if (parts.length != 3) {
-                            return 'Use YYYY-MM-DD format';
-                          }
-                          final m = int.tryParse(parts[1]);
-                          final d = int.tryParse(parts[2]);
-                          if (m == null ||
-                              d == null ||
-                              m < 1 ||
-                              m > 12 ||
-                              d < 1 ||
-                              d > 31) {
-                            return 'Invalid date';
+                          if (Modals._normalizeDobToIso(val) == null) {
+                            return 'Use YYYY-MM-DD or DD/MM/YYYY';
                           }
                           return null;
                         },

@@ -17,6 +17,7 @@ import 'package:ly_hr_dashboard_flutter/features/employees/employees_view.dart';
 import 'package:ly_hr_dashboard_flutter/models/staff.dart';
 import 'package:ly_hr_dashboard_flutter/models/birthday_item.dart';
 import 'package:ly_hr_dashboard_flutter/widgets/birthday_section.dart';
+import 'package:ly_hr_dashboard_flutter/widgets/modals.dart';
 import 'package:ly_hr_dashboard_flutter/features/departments/departments_view.dart';
 import 'fixtures/hr_mock_fixtures.dart';
 
@@ -915,6 +916,106 @@ void main() {
       expect(find.text('Product Engineer • Tech'), findsOneWidget);
       expect(find.text(expectedFormatted), findsOneWidget);
       expect(find.byIcon(Icons.cake_outlined), findsOneWidget);
+    });
+
+    testWidgets(
+        'Add Staff modal parses 07/12/2000 (DD/MM/YYYY) unambiguously as December 7 (2000-12-07)',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        ApiService.clearTokens();
+        ApiService.client = http.Client();
+      });
+
+      String? sentDob;
+      ApiService.setTokens(accessToken: 'add_staff_dob_token', role: 'HR');
+      ApiService.client = MockClient((request) async {
+        if (request.url.path == '/api/hr/employees' &&
+            request.method == 'POST') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          sentDob = body['dateOfBirth']?.toString();
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                '_id': 'emp_7_12',
+                'employeeId': 'EMP712',
+                'firstName': 'Dec',
+                'lastName': 'Birthday',
+                'email': 'dec7@company.com',
+                'department': 'Tech',
+                'designation': 'Software Engineer',
+                'status': 'ACTIVE',
+                'dateOfBirth': sentDob,
+              },
+            }),
+            201,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'success': true, 'data': []}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final provider = HRProvider(seedTestData: false);
+      await tester.pumpWidget(ChangeNotifierProvider<HRProvider>.value(
+        value: provider,
+        child: MaterialApp(
+          home: Scaffold(
+            body: Builder(
+              builder: (ctx) => ElevatedButton(
+                onPressed: () => Modals.showAddStaffModal(ctx),
+                child: const Text('Open Add Staff'),
+              ),
+            ),
+          ),
+        ),
+      ));
+
+      await tester.tap(find.text('Open Add Staff'));
+      await tester.pumpAndSettle();
+
+      // Fill required Add Staff fields and enter 07/12/2000 (7 Dec) in Date of Birth
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Full Name *'),
+        'Dec Seven User',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Email Address *'),
+        'dec7@company.com',
+      );
+      await tester.enterText(
+        find.byKey(const ValueKey('staff_dob_0')),
+        '07/12/2000',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Phone Number *'),
+        '9876543210',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Set Password'),
+        'Secret@123',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Confirm Password'),
+        'Secret@123',
+      );
+      await tester.enterText(
+        find.widgetWithText(TextFormField, 'Monthly Salary *'),
+        '50000',
+      );
+
+      final submitBtn = find.text('Add Staff Member');
+      await tester.ensureVisible(submitBtn);
+      await tester.tap(submitBtn);
+      await tester.pumpAndSettle();
+
+      expect(sentDob, '2000-12-07');
     });
 
     testWidgets('LoginView validates empty inputs before sending request',
