@@ -659,17 +659,23 @@ class _DashboardActionPanelsState extends State<DashboardActionPanels> {
     bool stretchVertical = false,
     bool stackTiles = false,
   }) {
-    final isOrgWide = hrProvider.dashboardLeaveUsageIsOrgWide;
-    final displayItems = isOrgWide
-        ? hrProvider.dashboardOrgLeaveUsageItems
+    final useSelfRequests = hrProvider.dashboardUseSelfLeaveRequestsOnly;
+    final displayItems = useSelfRequests
+        ? hrProvider.dashboardSelfLeaveRequestItems
             .map(
               (e) => (
                 label: e.label,
                 dotColor: e.dotColor,
-                primaryCount: e.employeesCount as num,
+                primaryCount: e.totalRequests as num,
                 primaryUnitLabel:
-                    e.employeesCount == 1 ? ' Employee' : ' Employees',
-                used: e.usedDays,
+                    e.totalRequests == 1 ? ' Request' : ' Requests',
+                used: e.approvedDays,
+                statusLine: _formatSelfRequestBreakdown(
+                  approvedCount: e.approvedCount,
+                  pendingCount: e.pendingCount,
+                  rejectedCount: e.rejectedCount,
+                  pendingDays: e.pendingDays,
+                ),
               ),
             )
             .toList()
@@ -681,6 +687,7 @@ class _DashboardActionPanelsState extends State<DashboardActionPanels> {
                 primaryCount: e.available,
                 primaryUnitLabel: ' Available',
                 used: e.used,
+                statusLine: null as String?,
               ),
             )
             .toList();
@@ -730,8 +737,8 @@ class _DashboardActionPanelsState extends State<DashboardActionPanels> {
                     ),
                     const SizedBox(height: 4),
                     Text(
-                      isOrgWide
-                          ? 'Team Leave Usage • ${hrProvider.dashboardLeaveQuotaYear}'
+                      useSelfRequests
+                          ? 'My Leave Requests • ${hrProvider.dashboardLeaveMonthLabel}'
                           : 'Annual Leave Quota • ${hrProvider.dashboardLeaveQuotaYear}',
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
@@ -817,6 +824,7 @@ class _DashboardActionPanelsState extends State<DashboardActionPanels> {
                     primaryCount: displayItems[i].primaryCount,
                     primaryUnitLabel: displayItems[i].primaryUnitLabel,
                     used: displayItems[i].used,
+                    statusLine: displayItems[i].statusLine,
                   ),
                 ],
               ],
@@ -835,6 +843,7 @@ class _DashboardActionPanelsState extends State<DashboardActionPanels> {
                           primaryCount: displayItems[i].primaryCount,
                           primaryUnitLabel: displayItems[i].primaryUnitLabel,
                           used: displayItems[i].used,
+                          statusLine: displayItems[i].statusLine,
                         ),
                       ),
                       const SizedBox(width: 12),
@@ -848,6 +857,7 @@ class _DashboardActionPanelsState extends State<DashboardActionPanels> {
                                 primaryUnitLabel:
                                     displayItems[i + 1].primaryUnitLabel,
                                 used: displayItems[i + 1].used,
+                                statusLine: displayItems[i + 1].statusLine,
                               )
                             : const SizedBox.shrink(),
                       ),
@@ -966,12 +976,29 @@ class _DashboardActionPanelsState extends State<DashboardActionPanels> {
   String _formatLeaveCount(num val) =>
       val == val.roundToDouble() ? val.toInt().toString() : val.toString();
 
+  String _formatSelfRequestBreakdown({
+    required int approvedCount,
+    required int pendingCount,
+    required int rejectedCount,
+    required num pendingDays,
+  }) {
+    final parts = <String>[];
+    if (approvedCount > 0) parts.add('$approvedCount Approved');
+    if (pendingCount > 0) {
+      parts.add('$pendingCount Pending (${_formatLeaveCount(pendingDays)}d)');
+    }
+    if (rejectedCount > 0) parts.add('$rejectedCount Rejected');
+    if (parts.isEmpty) return 'No requests yet';
+    return parts.join(' • ');
+  }
+
   Widget _buildBalanceTile({
     required String title,
     required Color dotColor,
     required num primaryCount,
     required String primaryUnitLabel,
     required num used,
+    String? statusLine,
   }) {
     return Container(
       padding: const EdgeInsets.all(14),
@@ -1062,6 +1089,20 @@ class _DashboardActionPanelsState extends State<DashboardActionPanels> {
               ),
             ],
           ),
+          if (statusLine != null) ...[
+            const SizedBox(height: 6),
+            Text(
+              statusLine,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                fontFamily: 'Plus Jakarta Sans',
+                fontSize: 10.5,
+                fontWeight: FontWeight.w500,
+                color: Color(0xFF64748B),
+              ),
+            ),
+          ],
         ],
       ),
     );

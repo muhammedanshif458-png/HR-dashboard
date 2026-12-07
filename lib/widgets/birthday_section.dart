@@ -46,15 +46,22 @@ class _BirthdayCelebrationSectionState extends State<BirthdayCelebrationSection>
   }
 
   void _scheduleCompanyMidnightRefresh() {
+    _midnightRefreshTimer?.cancel();
     final indiaNow =
         DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
     final nextMidnight =
-        DateTime(indiaNow.year, indiaNow.month, indiaNow.day + 1);
-    _midnightRefreshTimer = Timer(nextMidnight.difference(indiaNow), () {
+        DateTime.utc(indiaNow.year, indiaNow.month, indiaNow.day + 1);
+    final rawDelay = nextMidnight.difference(indiaNow);
+    final delay = rawDelay < const Duration(seconds: 5)
+        ? const Duration(seconds: 5)
+        : rawDelay;
+    _midnightRefreshTimer = Timer(delay, () {
       if (!mounted) return;
-      context
-          .read<HRProvider>()
-          .fetchBirthdays(isStaff: !widget.isHRView, forceRefresh: true);
+      context.read<HRProvider>().fetchBirthdays(
+            isStaff: !widget.isHRView,
+            forceRefresh: true,
+            silent: true,
+          );
       _scheduleCompanyMidnightRefresh();
     });
   }
@@ -66,7 +73,9 @@ class _BirthdayCelebrationSectionState extends State<BirthdayCelebrationSection>
         .where((birthday) => !_dismissed.contains(_keyFor(birthday)))
         .toList();
 
-    if (provider.isBirthdaysLoading && provider.todayBirthdays.isEmpty) {
+    if (provider.isBirthdaysLoading &&
+        !provider.hasLoadedApiBirthdays &&
+        provider.todayBirthdays.isEmpty) {
       return _statusCard(
         child: const Row(children: [
           SizedBox(
@@ -89,7 +98,10 @@ class _BirthdayCelebrationSectionState extends State<BirthdayCelebrationSection>
           TextButton(
             onPressed: provider.isBirthdaysLoading
                 ? null
-                : () => provider.fetchBirthdays(isStaff: !widget.isHRView),
+                : () => provider.fetchBirthdays(
+                      isStaff: !widget.isHRView,
+                      forceRefresh: true,
+                    ),
             child: const Text('Retry'),
           ),
         ]),
@@ -160,21 +172,92 @@ class _BirthdayCelebrationSectionState extends State<BirthdayCelebrationSection>
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text('🎉 Happy Birthday, ${birthday.name}!',
-                    style: const TextStyle(
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    Text(
+                      '🎉 Happy Birthday, ${birthday.name}!',
+                      style: const TextStyle(
+                        fontFamily: 'Plus Jakarta Sans',
                         color: Color(0xFF831843),
                         fontWeight: FontWeight.w700,
-                        fontSize: 15)),
+                        fontSize: 15,
+                      ),
+                    ),
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 3,
+                      ),
+                      decoration: BoxDecoration(
+                        color: const Color(0xFFFCE7F3),
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(color: const Color(0xFFFBCFE8)),
+                      ),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          const Icon(
+                            Icons.cake_outlined,
+                            size: 13,
+                            color: Color(0xFFBE185D),
+                          ),
+                          const SizedBox(width: 4),
+                          Text(
+                            birthday.birthdayFormatted.isNotEmpty
+                                ? birthday.birthdayFormatted
+                                : 'Birthday Today',
+                            style: const TextStyle(
+                              fontFamily: 'Plus Jakarta Sans',
+                              fontSize: 11,
+                              fontWeight: FontWeight.w700,
+                              color: Color(0xFFBE185D),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+                if (birthday.department.trim().isNotEmpty ||
+                    birthday.designation.trim().isNotEmpty) ...[
+                  const SizedBox(height: 4),
+                  Text(
+                    [
+                      if (birthday.designation.trim().isNotEmpty)
+                        birthday.designation.trim(),
+                      if (birthday.department.trim().isNotEmpty)
+                        birthday.department.trim(),
+                    ].join(' • '),
+                    style: const TextStyle(
+                      fontFamily: 'Plus Jakarta Sans',
+                      color: Color(0xFF64748B),
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 5),
                 const Text(
-                    'Wishing you happiness, success and a wonderful year ahead!',
-                    style: TextStyle(color: Color(0xFF475569), fontSize: 13)),
+                  'Wishing you happiness, success and a wonderful year ahead!',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    color: Color(0xFF475569),
+                    fontSize: 13,
+                  ),
+                ),
                 const SizedBox(height: 4),
-                const Text('— Team LY SOFTWARE ❤️',
-                    style: TextStyle(
-                        color: Color(0xFF9D174D),
-                        fontSize: 13,
-                        fontWeight: FontWeight.w600)),
+                const Text(
+                  '— Team LY SOFTWARE ❤️',
+                  style: TextStyle(
+                    fontFamily: 'Plus Jakarta Sans',
+                    color: Color(0xFF9D174D),
+                    fontSize: 13,
+                    fontWeight: FontWeight.w600,
+                  ),
+                ),
               ],
             ),
           ),

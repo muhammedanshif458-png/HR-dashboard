@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -7,6 +8,7 @@ import 'package:provider/provider.dart';
 import 'package:ly_hr_dashboard_flutter/app.dart';
 import 'package:ly_hr_dashboard_flutter/providers/hr_provider.dart';
 import 'package:ly_hr_dashboard_flutter/services/api_service.dart';
+import 'package:ly_hr_dashboard_flutter/services/chat_socket_service.dart';
 import 'package:ly_hr_dashboard_flutter/features/auth/login_view.dart';
 import 'package:ly_hr_dashboard_flutter/features/leaves/leave_management_view.dart';
 import 'package:ly_hr_dashboard_flutter/features/attendance/attendance_view.dart';
@@ -21,9 +23,11 @@ void main() {
   setUpAll(() {
     installMockFixtures();
     HRProvider.enableTestFixtures = true;
+    ChatSocketService().isTestMode = true;
   });
 
   tearDownAll(() {
+    ChatSocketService().isTestMode = false;
     uninstallMockFixtures();
     HRProvider.enableTestFixtures = false;
   });
@@ -523,6 +527,10 @@ void main() {
         (WidgetTester tester) async {
       var requestCount = 0;
       ApiService.setTokens(accessToken: 'birthday-test-token', role: 'HR');
+      addTearDown(() {
+        ApiService.clearTokens();
+        ApiService.client = http.Client();
+      });
       ApiService.client = MockClient((request) async {
         expect(request.url.path, '/api/birthdays/today');
         requestCount++;
@@ -554,6 +562,202 @@ void main() {
       expect(requestCount, 2);
       expect(find.text('Retry'), findsNothing);
       expect(find.textContaining('Happy Birthday'), findsNothing);
+    });
+
+    testWidgets(
+        'Employees whose dateOfBirth matches today MM-DD appear on dashboard immediately without timezone day-shift bugs',
+        (WidgetTester tester) async {
+      final indiaNow =
+          DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final mm = indiaNow.month.toString().padLeft(2, '0');
+      final dd = indiaNow.day.toString().padLeft(2, '0');
+      final otherMonth = (indiaNow.month % 12 + 1).toString().padLeft(2, '0');
+
+      final provider = HRProvider(seedTestData: false);
+      provider.staffList = [
+        Staff.fromJson({
+          '_id': 'emp_bday_1',
+          'employeeId': 'EMP101',
+          'firstName': 'Priya',
+          'lastName': 'Sharma',
+          'email': 'priya@company.com',
+          'department': 'Tech',
+          'designation': 'Senior Engineer',
+          'status': 'ACTIVE',
+          // ISO UTC timestamp
+          'dateOfBirth': '1997-$mm-${dd}T00:00:00.000Z',
+        }),
+        Staff.fromJson({
+          '_id': 'emp_bday_2',
+          'employeeId': 'EMP102',
+          'firstName': 'Karan',
+          'lastName': 'Mehta',
+          'email': 'karan@company.com',
+          'department': 'Telecalling',
+          'designation': 'Team Lead',
+          'status': 'ACTIVE',
+          // IST offset string that would be previous day in raw UTC
+          'dateOfBirth': '1999-$mm-${dd}T00:00:00+05:30',
+        }),
+        Staff.fromJson({
+          '_id': 'emp_other_1',
+          'employeeId': 'EMP103',
+          'firstName': 'Other',
+          'lastName': 'Person',
+          'email': 'other@company.com',
+          'department': 'Tech',
+          'designation': 'QA',
+          'status': 'ACTIVE',
+          'dateOfBirth': '1995-$otherMonth-$dd',
+        }),
+      ];
+
+      await tester.pumpWidget(ChangeNotifierProvider<HRProvider>.value(
+        value: provider,
+        child: const MaterialApp(
+          home: Scaffold(body: BirthdayCelebrationSection(isHRView: true)),
+        ),
+      ));
+      await tester.pump();
+
+      expect(find.text('🎂 TODAY’S BIRTHDAYS'), findsOneWidget);
+      expect(find.text('🎉 Happy Birthday, Priya Sharma!'), findsOneWidget);
+      expect(find.text('🎉 Happy Birthday, Karan Mehta!'), findsOneWidget);
+      expect(find.text('Senior Engineer • Tech'), findsOneWidget);
+      expect(find.text('Team Lead • Telecalling'), findsOneWidget);
+      expect(find.byIcon(Icons.cake_outlined), findsNWidgets(2));
+      expect(find.textContaining('Other Person'), findsNothing);
+    });
+
+    testWidgets(
+        'BirthdayCelebrationSection clears Loading birthday celebrations on empty response and stays non-loading during silent background refresh',
+        (WidgetTester tester) async {
+      final initialCompleter = Completer<http.Response>();
+      final refreshCompleter = Completer<http.Response>();
+      var callCount = 0;
+
+      ApiService.setTokens(accessToken: 'birthday-loading-token', role: 'HR');
+      addTearDown(() {
+        ApiService.clearTokens();
+        ApiService.client = http.Client();
+      });
+      ApiService.client = MockClient((request) {
+        callCount++;
+        if (callCount == 1) return initialCompleter.future;
+        return refreshCompleter.future;
+      });
+
+      final provider = HRProvider(seedTestData: false);
+      await tester.pumpWidget(ChangeNotifierProvider<HRProvider>.value(
+        value: provider,
+        child: const MaterialApp(
+          home: Scaffold(body: BirthdayCelebrationSection(isHRView: true)),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Loading birthday celebrations...'), findsOneWidget);
+      expect(provider.isBirthdaysLoading, isTrue);
+
+      initialCompleter.complete(
+        http.Response(
+          jsonEncode({
+            'success': true,
+            'data': {'birthdays': [], 'total': 0},
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(provider.isBirthdaysLoading, isFalse);
+      expect(provider.hasLoadedApiBirthdays, isTrue);
+      expect(provider.birthdaysError, isNull);
+      expect(find.text('Loading birthday celebrations...'), findsNothing);
+      expect(find.text('Could not load today’s birthdays.'), findsNothing);
+
+      // Silent background refresh should never re-display loading banner
+      final bgFuture =
+          provider.fetchBirthdays(isStaff: false, forceRefresh: true, silent: true);
+      await tester.pump();
+      expect(find.text('Loading birthday celebrations...'), findsNothing);
+
+      refreshCompleter.complete(
+        http.Response(
+          jsonEncode({
+            'success': true,
+            'data': {
+              'birthdays': [
+                {
+                  'id': 'emp_b1',
+                  'employeeId': 'EMP501',
+                  'name': 'Meera Nair',
+                  'department': 'Tech',
+                  'designation': 'Engineer',
+                  'birthdayMonth': 12,
+                  'birthdayDay': 7,
+                  'birthdayFormatted': 'Dec 7',
+                }
+              ],
+            },
+          }),
+          200,
+          headers: {'content-type': 'application/json'},
+        ),
+      );
+      await bgFuture;
+      await tester.pump();
+
+      expect(find.text('🎉 Happy Birthday, Meera Nair!'), findsOneWidget);
+      expect(find.text('Loading birthday celebrations...'), findsNothing);
+    });
+
+    testWidgets(
+        'BirthdayCelebrationSection resolves loading to error state and logout clears any in-flight loading state',
+        (WidgetTester tester) async {
+      final completer = Completer<http.Response>();
+      ApiService.setTokens(accessToken: 'birthday-error-token', role: 'HR');
+      addTearDown(() {
+        ApiService.clearTokens();
+        ApiService.client = http.Client();
+      });
+      ApiService.client = MockClient((request) => completer.future);
+
+      final provider = HRProvider(seedTestData: false);
+      await tester.pumpWidget(ChangeNotifierProvider<HRProvider>.value(
+        value: provider,
+        child: const MaterialApp(
+          home: Scaffold(body: BirthdayCelebrationSection(isHRView: true)),
+        ),
+      ));
+      await tester.pump();
+      await tester.pump();
+
+      expect(find.text('Loading birthday celebrations...'), findsOneWidget);
+
+      completer.complete(
+        http.Response(
+          jsonEncode({'success': false, 'message': 'Server unavailable'}),
+          500,
+          headers: {'content-type': 'application/json'},
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(provider.isBirthdaysLoading, isFalse);
+      expect(provider.birthdaysError, isNotNull);
+      expect(find.text('Loading birthday celebrations...'), findsNothing);
+      expect(find.text('Could not load today’s birthdays.'), findsOneWidget);
+      expect(find.text('Retry'), findsOneWidget);
+
+      // Simulate stuck loading flag before logout -> logout clears cleanly
+      provider.isBirthdaysLoading = true;
+      provider.logout();
+      expect(provider.isBirthdaysLoading, isFalse);
+      expect(provider.hasLoadedApiBirthdays, isFalse);
+      expect(provider.birthdaysError, isNull);
     });
 
     testWidgets('LoginView validates empty inputs before sending request',

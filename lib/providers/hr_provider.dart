@@ -305,6 +305,7 @@ class HRProvider extends ChangeNotifier {
   bool hasLoadedTodayAttendance = false;
   List<Attendance> apiTodayAttendanceRecords = [];
   List<LeaveRequest> _approvedLeavesCache = [];
+  List<LeaveRequest> _selfLeaveRecords = [];
   List<Staff> _allEmployeesSnapshot = [];
   int _attendanceRequestVersion = 0;
   Timer? _attendanceSearchTimer;
@@ -834,6 +835,8 @@ class HRProvider extends ChangeNotifier {
     return '00h 00m';
   }
 
+  DateTime? _selectedDashboardLeaveMonth;
+
   int get dashboardLeaveQuotaYear {
     final balanceYear = apiLeaveBalanceData?['year'];
     if (balanceYear is num && balanceYear > 2000) return balanceYear.toInt();
@@ -843,11 +846,64 @@ class HRProvider extends ChangeNotifier {
     return _kolkataToday().year;
   }
 
+  /// Active month (`YYYY-MM-01`) used for the HR dashboard "My Leave Requests"
+  /// summary, defaulting to the current month (or `apiDashboardMetrics['leaveMonth']` if provided).
+  DateTime get dashboardLeaveRequestMonth {
+    if (_selectedDashboardLeaveMonth != null) {
+      return _selectedDashboardLeaveMonth!;
+    }
+    final year = dashboardLeaveQuotaYear;
+    final metrics = apiDashboardMetrics;
+    final rawMonth = metrics?['leaveMonth'];
+    if (rawMonth is num && rawMonth >= 1 && rawMonth <= 12) {
+      return DateTime(year, rawMonth.toInt(), 1);
+    }
+    final balanceMonth = apiLeaveBalanceData?['month'];
+    if (balanceMonth is num && balanceMonth >= 1 && balanceMonth <= 12) {
+      return DateTime(year, balanceMonth.toInt(), 1);
+    }
+    final today = _kolkataToday();
+    return DateTime(year, today.month, 1);
+  }
+
+  /// Formatted month label for the dashboard leave card subtitle (e.g. `Dec 2026`).
+  String get dashboardLeaveMonthLabel {
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+    final target = dashboardLeaveRequestMonth;
+    return '${months[target.month - 1]} ${target.year}';
+  }
+
+  void setDashboardLeaveRequestMonth(DateTime month) {
+    final normalized = DateTime(month.year, month.month, 1);
+    if (_selectedDashboardLeaveMonth == normalized) return;
+    _selectedDashboardLeaveMonth = normalized;
+    notifyListeners();
+  }
+
   ({num available, num used}) get dashboardSickLeaveBalance =>
-      _resolveLeaveCategoryBalance(isSick: true);
+      _resolvePersonalCategoryBalance(key: 'SICK', defaultQuota: 6);
 
   ({num available, num used}) get dashboardCasualLeaveBalance =>
-      _resolveLeaveCategoryBalance(isSick: false);
+      _resolvePersonalCategoryBalance(key: 'CASUAL', defaultQuota: 10);
+
+  ({num available, num used}) get dashboardMedicalLeaveBalance =>
+      _resolvePersonalCategoryBalance(key: 'MEDICAL', defaultQuota: 12);
+
+  ({num available, num used}) get dashboardEarnedLeaveBalance =>
+      _resolvePersonalCategoryBalance(key: 'ANNUAL', defaultQuota: 12);
 
   String _normalizeLeaveCategoryKey(String rawType) {
     final upper = rawType.trim().toUpperCase();
@@ -894,15 +950,174 @@ class HRProvider extends ChangeNotifier {
     return null;
   }
 
-  /// True on HR/Admin views when organization-wide leave usage across employees
-  /// should be rendered instead of personal quota balances.
-  bool get dashboardLeaveUsageIsOrgWide {
-    if (isStaffUser) return false;
-    if (_resolvedOrganizationUsagePayload != null) return true;
-    return ApiService.hasToken &&
-        hasLoadedApiLeaves &&
-        apiLeaveBalanceData == null &&
-        apiDashboardMetrics?['leaveBalances'] == null;
+  /// On HR/Admin dashboards, displays only the signed-in HR user's own
+  /// submitted leave requests across SICK, CASUAL, MEDICAL, and ANNUAL.
+  bool get dashboardUseSelfLeaveRequestsOnly => !isStaffUser;
+
+  /// Legacy org-wide toggle (always false; dashboard stays HR-self-scoped).
+  bool get dashboardLeaveUsageIsOrgWide => false;
+
+  DateTime? _parseLeaveCalendarDateUtc(String raw) {
+    final datePart = raw.trim().split('T').first.split(' ').first;
+    final parts = datePart.split('-');
+    if (parts.length == 3) {
+      final y = int.tryParse(parts[0]);
+      final m = int.tryParse(parts[1]);
+      final d = int.tryParse(parts[2]);
+      if (y != null && m != null && d != null) {
+        return DateTime.utc(y, m, d);
+      }
+    }
+    final parsed = DateTime.tryParse(raw.trim());
+    if (parsed == null) return null;
+    return DateTime.utc(parsed.year, parsed.month, parsed.day);
+  }
+
+  num _resolveLeaveDurationDays(LeaveRequest leave) {
+    final isHalf = leave.durationType.toUpperCase() == 'HALF_DAY' ||
+        leave.totalDays == 0.5;
+    if (isHalf) return 0.5;
+    final rangeDays = _countLeaveDaysInclusive(leave.fromDate, leave.toDate);
+    return leave.totalDays > 1 ? leave.totalDays : rangeDays;
+  }
+
+  /// Counts only the days of [leave] overlapping ([year], [month]), returning
+  /// `0` when the request falls outside the selected month.
+  num _resolveLeaveDurationDaysInMonth(
+    LeaveRequest leave,
+    int year,
+    int month,
+  ) {
+    final start = _parseLeaveCalendarDateUtc(leave.fromDate);
+    if (start == null) return 0;
+    final rawEnd = _parseLeaveCalendarDateUtc(leave.toDate);
+    final end = (rawEnd == null || rawEnd.isBefore(start)) ? start : rawEnd;
+
+    final monthStart = DateTime.utc(year, month, 1);
+    final monthEnd = DateTime.utc(year, month + 1, 0);
+    if (end.isBefore(monthStart) || start.isAfter(monthEnd)) {
+      return 0;
+    }
+
+    final isHalf = leave.durationType.toUpperCase() == 'HALF_DAY' ||
+        leave.totalDays == 0.5;
+    if (isHalf) return 0.5;
+
+    if (!start.isBefore(monthStart) && !end.isAfter(monthEnd)) {
+      return _resolveLeaveDurationDays(leave);
+    }
+
+    final overlapStart = start.isBefore(monthStart) ? monthStart : start;
+    final overlapEnd = end.isAfter(monthEnd) ? monthEnd : end;
+    return overlapEnd.difference(overlapStart).inDays + 1;
+  }
+
+  /// Summarizes ONLY the signed-in HR user's own submitted leave requests for
+  /// the active month (`dashboardLeaveRequestMonth`) across SICK, CASUAL,
+  /// MEDICAL, and ANNUAL without annual quota or "Available" numbers.
+  List<
+      ({
+        String key,
+        String label,
+        int totalRequests,
+        int approvedCount,
+        int pendingCount,
+        int rejectedCount,
+        num approvedDays,
+        num pendingDays,
+        Color dotColor,
+      })> get dashboardSelfLeaveRequestItems {
+    const coreCategories = <({String key, String label})>[
+      (key: 'SICK', label: 'Sick Leave'),
+      (key: 'CASUAL', label: 'Paid / Casual Leave'),
+      (key: 'MEDICAL', label: 'Medical Leave'),
+      (key: 'ANNUAL', label: 'Earned / Annual Leave'),
+    ];
+
+    final byId = <String, LeaveRequest>{};
+    if (_isTestModeSeeded &&
+        apiLeaveRecords.isEmpty &&
+        _selfLeaveRecords.isEmpty) {
+      for (final l in leaveRequests) {
+        if (l.id.isNotEmpty) byId[l.id] = l;
+      }
+    }
+    for (final l in _selfLeaveRecords) {
+      if (l.id.isNotEmpty) byId[l.id] = l;
+    }
+    for (final l in apiLeaveRecords) {
+      final key = l.id.isNotEmpty
+          ? l.id
+          : '${l.leaveType}_${l.fromDate}_${l.toDate}_${l.staffId}';
+      byId[key] = l;
+    }
+
+    final approvedCountByKey = <String, int>{
+      for (final cfg in coreCategories) cfg.key: 0,
+    };
+    final pendingCountByKey = <String, int>{
+      for (final cfg in coreCategories) cfg.key: 0,
+    };
+    final rejectedCountByKey = <String, int>{
+      for (final cfg in coreCategories) cfg.key: 0,
+    };
+    final approvedDaysByKey = <String, num>{
+      for (final cfg in coreCategories) cfg.key: 0,
+    };
+    final pendingDaysByKey = <String, num>{
+      for (final cfg in coreCategories) cfg.key: 0,
+    };
+
+    final user = _currentUser;
+    if (user != null) {
+      final targetMonth = dashboardLeaveRequestMonth;
+      for (final leave in byId.values) {
+        if (!_leaveMatchesStaff(leave, user)) continue;
+        final days = _resolveLeaveDurationDaysInMonth(
+          leave,
+          targetMonth.year,
+          targetMonth.month,
+        );
+        if (days <= 0) continue;
+
+        final statusLower = leave.status.trim().toLowerCase();
+        if (statusLower == 'cancelled') continue;
+
+        final canonKey = _normalizeLeaveCategoryKey(leave.leaveType);
+        if (!approvedDaysByKey.containsKey(canonKey)) continue;
+
+        if (statusLower == 'approved') {
+          approvedCountByKey[canonKey] = approvedCountByKey[canonKey]! + 1;
+          approvedDaysByKey[canonKey] =
+              ((approvedDaysByKey[canonKey]! + days) * 100).round() / 100;
+        } else if (statusLower == 'pending') {
+          pendingCountByKey[canonKey] = pendingCountByKey[canonKey]! + 1;
+          pendingDaysByKey[canonKey] =
+              ((pendingDaysByKey[canonKey]! + days) * 100).round() / 100;
+        } else if (statusLower == 'rejected') {
+          rejectedCountByKey[canonKey] = rejectedCountByKey[canonKey]! + 1;
+        }
+      }
+    }
+
+    num cleanNum(num val) =>
+        val == val.roundToDouble() ? val.toInt() : val;
+
+    return [
+      for (int i = 0; i < coreCategories.length; i++)
+        (
+          key: coreCategories[i].key,
+          label: coreCategories[i].label,
+          totalRequests: approvedCountByKey[coreCategories[i].key]! +
+              pendingCountByKey[coreCategories[i].key]!,
+          approvedCount: approvedCountByKey[coreCategories[i].key]!,
+          pendingCount: pendingCountByKey[coreCategories[i].key]!,
+          rejectedCount: rejectedCountByKey[coreCategories[i].key]!,
+          approvedDays: cleanNum(approvedDaysByKey[coreCategories[i].key]!),
+          pendingDays: cleanNum(pendingDaysByKey[coreCategories[i].key]!),
+          dotColor: _leaveCategoryDotColor(coreCategories[i].key, i),
+        ),
+    ];
   }
 
   /// Returns live organization-wide leave counts (distinct employees + days used)
@@ -1011,36 +1226,115 @@ class HRProvider extends ChangeNotifier {
     ];
   }
 
-  /// Returns the normalized list of leave balance cards for the 2-column grid
-  /// from real backend/provider data without duplicating SICK / CASUAL entries.
+  static const _personalLeaveCategoryOrder = <({
+    String key,
+    String defaultLabel,
+    int defaultQuota,
+  })>[
+    (key: 'SICK', defaultLabel: 'Sick Leave', defaultQuota: 6),
+    (key: 'CASUAL', defaultLabel: 'Paid / Casual Leave', defaultQuota: 10),
+    (key: 'MEDICAL', defaultLabel: 'Medical Leave', defaultQuota: 12),
+    (key: 'ANNUAL', defaultLabel: 'Earned / Annual Leave', defaultQuota: 12),
+  ];
+
+  bool _sourceHasCategory(String canonicalKey) {
+    final leaveTypesRaw = apiLeaveBalanceData?['leaveTypes'];
+    if (leaveTypesRaw is List) {
+      for (final raw in leaveTypesRaw) {
+        if (raw is! Map) continue;
+        final rawKey = (raw['key'] ?? raw['leaveType'] ?? '').toString();
+        if (_normalizeLeaveCategoryKey(rawKey) == canonicalKey) return true;
+      }
+    }
+    final balMap = apiLeaveBalanceData?['balances'];
+    if (balMap is Map) {
+      for (final k in balMap.keys) {
+        if (_normalizeLeaveCategoryKey(k.toString()) == canonicalKey) return true;
+      }
+    }
+    final metricsBal = apiDashboardMetrics?['leaveBalances'] ??
+        apiDashboardMetrics?['leaveBalance'] ??
+        apiDashboardMetrics?['leaveQuota'];
+    if (metricsBal is Map) {
+      for (final k in metricsBal.keys) {
+        if (_normalizeLeaveCategoryKey(k.toString()) == canonicalKey) return true;
+      }
+    }
+    return false;
+  }
+
+  /// Returns the normalized list of personal leave balance cards for the signed-in
+  /// HR/Staff user without merging MEDICAL into SICK or including other employees.
   List<({String key, String label, num available, num used, Color dotColor})>
       get dashboardLeaveBalanceItems {
-    final sick = dashboardSickLeaveBalance;
-    final casual = dashboardCasualLeaveBalance;
+    final labelsByKey = <String, String>{};
     final items = <({
       String key,
       String label,
       num available,
       num used,
       Color dotColor
-    })>[
-      (
-        key: 'SICK',
-        label: 'Sick Leave',
-        available: sick.available,
-        used: sick.used,
-        dotColor: _leaveCategoryDotColor('SICK', 0),
-      ),
-      (
-        key: 'CASUAL',
-        label: 'Paid / Casual Leave',
-        available: casual.available,
-        used: casual.used,
-        dotColor: _leaveCategoryDotColor('CASUAL', 1),
-      ),
-    ];
+    })>[];
+    final addedKeys = <String>{};
 
     final leaveTypesRaw = apiLeaveBalanceData?['leaveTypes'];
+    if (leaveTypesRaw is List) {
+      for (final raw in leaveTypesRaw) {
+        if (raw is! Map) continue;
+        final entry = Map<String, dynamic>.from(raw);
+        final rawKey = (entry['key'] ?? entry['leaveType'] ?? '').toString();
+        final canonKey = _normalizeLeaveCategoryKey(rawKey);
+        if (canonKey.isEmpty) continue;
+        final rawLabel =
+            (entry['label'] ?? entry['name'] ?? '').toString().trim();
+        if (rawLabel.isNotEmpty) {
+          labelsByKey[canonKey] = rawLabel;
+        }
+      }
+    }
+
+    final user = _currentUser;
+    final hasAnyBalancePayload = apiLeaveBalanceData != null ||
+        (apiDashboardMetrics?['leaveBalances'] ??
+                apiDashboardMetrics?['leaveBalance'] ??
+                apiDashboardMetrics?['leaveQuota']) !=
+            null;
+
+    for (final cfg in _personalLeaveCategoryOrder) {
+      final isCore = cfg.key == 'SICK' || cfg.key == 'CASUAL';
+      final presentInPayload = _sourceHasCategory(cfg.key);
+      final hasSelfRecordsInCategory = !hasAnyBalancePayload &&
+          user != null &&
+          apiLeaveRecords.any(
+            (l) =>
+                _leaveMatchesStaff(l, user) &&
+                l.status.trim().toLowerCase() == 'approved' &&
+                _normalizeLeaveCategoryKey(l.leaveType) == cfg.key,
+          );
+      final showAllFourInLiveFallback =
+          !hasAnyBalancePayload && ApiService.hasToken;
+
+      if (!isCore &&
+          !presentInPayload &&
+          !hasSelfRecordsInCategory &&
+          !showAllFourInLiveFallback) {
+        continue;
+      }
+
+      final bal = _resolvePersonalCategoryBalance(
+        key: cfg.key,
+        defaultQuota: cfg.defaultQuota,
+      );
+      items.add((
+        key: cfg.key,
+        label: labelsByKey[cfg.key] ?? cfg.defaultLabel,
+        available: bal.available,
+        used: bal.used,
+        dotColor: _leaveCategoryDotColor(cfg.key, items.length),
+      ));
+      addedKeys.add(cfg.key);
+    }
+
     if (leaveTypesRaw is List) {
       for (final raw in leaveTypesRaw) {
         if (raw is! Map) continue;
@@ -1050,29 +1344,24 @@ class HRProvider extends ChangeNotifier {
             .trim()
             .toUpperCase();
         final canonKey = _normalizeLeaveCategoryKey(rawKey);
-        if (rawKey.isEmpty || canonKey == 'SICK' || canonKey == 'CASUAL') {
-          continue;
-        }
+        if (rawKey.isEmpty || addedKeys.contains(canonKey)) continue;
         final availRaw =
             entry['available'] ?? entry['availableBalance'] ?? entry['remaining'];
         if (availRaw is! num) continue;
-        final usedNum =
-            (entry['used'] ?? entry['usedDays']) as num? ?? 0;
-        final rawLabel = (entry['label'] ?? entry['name'] ?? '').toString().trim();
-        final label = rawLabel.isNotEmpty
-            ? rawLabel
-            : (canonKey == 'MEDICAL'
-                ? 'Medical Leave'
-                : (canonKey == 'ANNUAL' ? 'Earned / Annual Leave' : rawKey));
+        final usedNum = (entry['used'] ?? entry['usedDays']) as num? ?? 0;
+        final rawLabel =
+            (entry['label'] ?? entry['name'] ?? '').toString().trim();
         items.add((
           key: canonKey,
-          label: label,
+          label: rawLabel.isNotEmpty ? rawLabel : rawKey,
           available: availRaw,
           used: usedNum,
           dotColor: _leaveCategoryDotColor(canonKey, items.length),
         ));
+        addedKeys.add(canonKey);
       }
     }
+
     return items;
   }
 
@@ -1090,28 +1379,47 @@ class HRProvider extends ChangeNotifier {
     return null;
   }
 
-  ({num available, num used})? _extractBalanceFromPayload(
+  static const Map<String, List<String>> _balanceAliasesByCategory = {
+    'SICK': ['SICK', 'sick', 'sickLeave', 'SICK LEAVE', 'SICK_LEAVE'],
+    'CASUAL': [
+      'CASUAL',
+      'casual',
+      'paidCasualLeave',
+      'casualLeave',
+      'PAID_CASUAL',
+      'CASUAL_LEAVE',
+      'paid',
+      'PAID',
+    ],
+    'MEDICAL': ['MEDICAL', 'medical', 'medicalLeave', 'MEDICAL LEAVE', 'MEDICAL_LEAVE'],
+    'ANNUAL': [
+      'ANNUAL',
+      'annual',
+      'earnedLeave',
+      'earned',
+      'EARNED',
+      'ANNUAL LEAVE',
+      'EARNED LEAVE',
+      'EARNED_LEAVE',
+    ],
+  };
+
+  ({num available, num used})? _extractCategoryBalanceFromPayload(
     Map<String, dynamic> source, {
-    required bool isSick,
+    required String categoryKey,
+    required int defaultQuota,
   }) {
+    final aliases = _balanceAliasesByCategory[categoryKey] ?? [categoryKey];
     final balancesRaw = source['balances'];
     if (balancesRaw is Map) {
       final balances = Map<String, dynamic>.from(balancesRaw);
-      final keys = isSick
-          ? const ['SICK', 'sick', 'sickLeave', 'SICK LEAVE']
-          : const [
-              'CASUAL',
-              'casual',
-              'paidCasualLeave',
-              'casualLeave',
-              'paid',
-              'PAID',
-            ];
-      for (final key in keys) {
+      for (final key in aliases) {
         final entry = balances[key];
         if (entry is Map) {
-          final parsed = _parseBalanceEntry(Map<String, dynamic>.from(entry),
-              defaultQuota: isSick ? 6 : 10);
+          final parsed = _parseBalanceEntry(
+            Map<String, dynamic>.from(entry),
+            defaultQuota: defaultQuota,
+          );
           if (parsed != null) return parsed;
         }
       }
@@ -1122,18 +1430,11 @@ class HRProvider extends ChangeNotifier {
       for (final item in leaveTypesRaw) {
         if (item is Map) {
           final entry = Map<String, dynamic>.from(item);
-          final keyStr = (entry['key'] ?? entry['leaveType'] ?? '')
-              .toString()
-              .trim()
-              .toUpperCase();
-          final matches = isSick
-              ? (keyStr == 'SICK' || keyStr == 'SICK_LEAVE')
-              : (keyStr == 'CASUAL' ||
-                  keyStr == 'CASUAL_LEAVE' ||
-                  keyStr == 'PAID_CASUAL');
-          if (matches) {
+          final keyStr =
+              (entry['key'] ?? entry['leaveType'] ?? '').toString();
+          if (_normalizeLeaveCategoryKey(keyStr) == categoryKey) {
             final parsed =
-                _parseBalanceEntry(entry, defaultQuota: isSick ? 6 : 10);
+                _parseBalanceEntry(entry, defaultQuota: defaultQuota);
             if (parsed != null) return parsed;
           }
         }
@@ -1160,11 +1461,16 @@ class HRProvider extends ChangeNotifier {
     return (available: resolvedAvail, used: resolvedUsed);
   }
 
-  ({num available, num used}) _resolveLeaveCategoryBalance(
-      {required bool isSick}) {
+  ({num available, num used}) _resolvePersonalCategoryBalance({
+    required String key,
+    required int defaultQuota,
+  }) {
     if (apiLeaveBalanceData != null) {
-      final fromBalanceApi =
-          _extractBalanceFromPayload(apiLeaveBalanceData!, isSick: isSick);
+      final fromBalanceApi = _extractCategoryBalanceFromPayload(
+        apiLeaveBalanceData!,
+        categoryKey: key,
+        defaultQuota: defaultQuota,
+      );
       if (fromBalanceApi != null) return fromBalanceApi;
     }
 
@@ -1175,29 +1481,29 @@ class HRProvider extends ChangeNotifier {
 
     if (balanceMapRaw is Map) {
       final balanceMap = Map<String, dynamic>.from(balanceMapRaw);
-      final wrapped =
-          _extractBalanceFromPayload(balanceMap, isSick: isSick);
+      final wrapped = _extractCategoryBalanceFromPayload(
+        balanceMap,
+        categoryKey: key,
+        defaultQuota: defaultQuota,
+      );
       if (wrapped != null) return wrapped;
 
-      final keys = isSick
-          ? const ['sickLeave', 'sick', 'SICK']
-          : const ['paidCasualLeave', 'casualLeave', 'casual', 'paid', 'CASUAL'];
-      for (final key in keys) {
-        final entry = balanceMap[key];
+      final aliases = _balanceAliasesByCategory[key] ?? [key];
+      for (final alias in aliases) {
+        final entry = balanceMap[alias];
         if (entry is Map) {
-          final parsed = _parseBalanceEntry(Map<String, dynamic>.from(entry),
-              defaultQuota: isSick ? 6 : 10);
+          final parsed = _parseBalanceEntry(
+            Map<String, dynamic>.from(entry),
+            defaultQuota: defaultQuota,
+          );
           if (parsed != null) return parsed;
         }
       }
     }
 
-    const int defaultSickQuota = 6;
-    const int defaultCasualQuota = 10;
-    final baseQuota = isSick ? defaultSickQuota : defaultCasualQuota;
-
+    // Fallback: sum approved leaves ONLY for the signed-in user in the active year.
     final user = _currentUser;
-    int usedDays = 0;
+    num usedDays = 0;
     if (user != null && apiLeaveRecords.isNotEmpty) {
       final activeYear = dashboardLeaveQuotaYear.toString();
       for (final leave in apiLeaveRecords) {
@@ -1207,21 +1513,22 @@ class HRProvider extends ChangeNotifier {
             !leave.toDate.startsWith(activeYear)) {
           continue;
         }
-        final typeLower = leave.leaveType.trim().toLowerCase();
-        final isSickType =
-            typeLower.contains('sick') && !typeLower.contains('medical');
-        final isCasualType =
-            typeLower.contains('casual') || typeLower.contains('paid');
-        if (isSick ? !isSickType : !isCasualType) continue;
+        if (_normalizeLeaveCategoryKey(leave.leaveType) != key) continue;
 
-        final days = _countLeaveDaysInclusive(leave.fromDate, leave.toDate);
-        usedDays += days;
+        final days = _resolveLeaveDurationDays(leave);
+        usedDays = ((usedDays + days) * 100).round() / 100;
       }
     }
 
-    final availableDays =
-        (baseQuota - usedDays) > 0 ? (baseQuota - usedDays) : 0;
-    return (available: availableDays, used: usedDays);
+    final availableRaw = ((defaultQuota - usedDays) * 100).round() / 100;
+    final num availableDays = availableRaw > 0
+        ? (availableRaw == availableRaw.roundToDouble()
+            ? availableRaw.toInt()
+            : availableRaw)
+        : 0;
+    final num normalizedUsed =
+        usedDays == usedDays.roundToDouble() ? usedDays.toInt() : usedDays;
+    return (available: availableDays, used: normalizedUsed);
   }
 
   int _countLeaveDaysInclusive(String fromDate, String toDate) {
@@ -1641,6 +1948,18 @@ class HRProvider extends ChangeNotifier {
       if (metricsRes['data'] is Map<String, dynamic>) {
         apiDashboardMetrics = metricsRes['data'] as Map<String, dynamic>;
         _applyShiftResponse(apiDashboardMetrics);
+        final rawDashBirthdays = apiDashboardMetrics?['todayBirthdays'];
+        if (rawDashBirthdays is List) {
+          _birthdayFetchGeneration++;
+          todayBirthdays = rawDashBirthdays
+              .whereType<Map>()
+              .map((b) => BirthdayItem.fromJson(Map<String, dynamic>.from(b)))
+              .toList();
+          hasLoadedApiBirthdays = true;
+          _birthdaysLoadedForCompanyDate = _companyDateKey();
+          birthdaysError = null;
+          isBirthdaysLoading = false;
+        }
         hasLoadedApiDashboard = true;
         syncSuccess = true;
       }
@@ -1699,6 +2018,7 @@ class HRProvider extends ChangeNotifier {
     // Fetch remaining counts (rejected, on-leave-today) in background.
     unawaited(_fetchLeaveMetrics());
     unawaited(loadLeaves(page: 1));
+    unawaited(loadSelfLeaveRequests());
 
     // 5. Live department roster from GET /api/hr/departments
     try {
@@ -1744,10 +2064,14 @@ class HRProvider extends ChangeNotifier {
   String? birthdaysError;
   bool hasLoadedApiBirthdays = false;
   String? _birthdaysLoadedForCompanyDate;
+  int _birthdayFetchGeneration = 0;
 
-  Future<void> fetchBirthdays(
-      {bool? isStaff, bool forceRefresh = false}) async {
-    if (isBirthdaysLoading) return;
+  Future<void> fetchBirthdays({
+    bool? isStaff,
+    bool forceRefresh = false,
+    bool silent = false,
+  }) async {
+    if (isBirthdaysLoading && !forceRefresh) return;
     if (!forceRefresh &&
         hasLoadedApiBirthdays &&
         birthdaysError == null &&
@@ -1755,8 +2079,16 @@ class HRProvider extends ChangeNotifier {
             _birthdaysLoadedForCompanyDate == _companyDateKey())) {
       return;
     }
-    isBirthdaysLoading = true;
-    birthdaysError = null;
+
+    final generation = ++_birthdayFetchGeneration;
+    final shouldShowSpinner =
+        !silent && !hasLoadedApiBirthdays && todayBirthdays.isEmpty;
+    if (shouldShowSpinner) {
+      isBirthdaysLoading = true;
+    }
+    if (!silent) {
+      birthdaysError = null;
+    }
     notifyListeners();
 
     final effectiveIsStaff = isStaff ??
@@ -1764,41 +2096,82 @@ class HRProvider extends ChangeNotifier {
             currentUser!.role != 'HR Manager' &&
             currentUser!.role != 'HR');
 
-    if (ApiService.hasToken || hasLoadedApiBirthdays) {
-      try {
-        final result = await ApiService.getCompanyBirthdays(
-          isStaff: effectiveIsStaff,
-        ).timeout(const Duration(seconds: 4));
+    try {
+      if (ApiService.hasToken || hasLoadedApiBirthdays) {
+        try {
+          final result = await ApiService.getCompanyBirthdays(
+            isStaff: effectiveIsStaff,
+          ).timeout(const Duration(seconds: 8));
+          if (generation != _birthdayFetchGeneration) return;
 
-        if (result['error'] != null) {
-          birthdaysError =
-              result['error'].toString().replaceFirst('Exception: ', '');
+          if (result['error'] != null) {
+            final localMatches = !effectiveIsStaff && hasLoadedApiEmployees
+                ? _computeMatchingLocalBirthdays().today
+                : const <BirthdayItem>[];
+            if (localMatches.isNotEmpty) {
+              todayBirthdays = localMatches;
+              upcomingBirthdays = const [];
+              hasLoadedApiBirthdays = true;
+              _birthdaysLoadedForCompanyDate = _companyDateKey();
+              birthdaysError = null;
+            } else if (!hasLoadedApiBirthdays || !silent) {
+              birthdaysError =
+                  result['error'].toString().replaceFirst('Exception: ', '');
+              todayBirthdays = [];
+              upcomingBirthdays = [];
+            }
+          } else {
+            final apiToday = (result['today'] as List).cast<BirthdayItem>();
+            todayBirthdays = !effectiveIsStaff &&
+                    hasLoadedApiEmployees &&
+                    _allKnownStaffForBirthdays.isNotEmpty
+                ? _mergeBirthdayLists(
+                    apiToday,
+                    _computeMatchingLocalBirthdays().today,
+                  )
+                : apiToday;
+            upcomingBirthdays = [];
+            hasLoadedApiBirthdays = true;
+            _birthdaysLoadedForCompanyDate = _companyDateKey();
+            birthdaysError = null;
+          }
+        } catch (e) {
+          if (generation != _birthdayFetchGeneration) return;
+          final localMatches = !effectiveIsStaff && hasLoadedApiEmployees
+              ? _computeMatchingLocalBirthdays().today
+              : const <BirthdayItem>[];
+          if (localMatches.isNotEmpty) {
+            todayBirthdays = localMatches;
+            upcomingBirthdays = const [];
+            hasLoadedApiBirthdays = true;
+            _birthdaysLoadedForCompanyDate = _companyDateKey();
+            birthdaysError = null;
+          } else if (!hasLoadedApiBirthdays || !silent) {
+            birthdaysError = e.toString().replaceFirst('Exception: ', '');
+            todayBirthdays = [];
+            upcomingBirthdays = [];
+          }
+        }
+      } else {
+        if (_isTestModeSeeded || _allKnownStaffForBirthdays.isNotEmpty) {
+          _computeLocalBirthdays();
+        } else {
           todayBirthdays = [];
           upcomingBirthdays = [];
-        } else {
-          final apiToday = (result['today'] as List).cast<BirthdayItem>();
-          todayBirthdays = apiToday;
-          upcomingBirthdays = [];
-          hasLoadedApiBirthdays = true;
-          _birthdaysLoadedForCompanyDate = _companyDateKey();
-          birthdaysError = null;
         }
-      } catch (e) {
-        birthdaysError = e.toString().replaceFirst('Exception: ', '');
-        todayBirthdays = [];
-        upcomingBirthdays = [];
+        birthdaysError = null;
       }
-    } else {
-      if (_isTestModeSeeded) {
-        _computeLocalBirthdays();
-      } else {
-        todayBirthdays = [];
-        upcomingBirthdays = [];
+    } catch (e) {
+      if (generation == _birthdayFetchGeneration &&
+          (!hasLoadedApiBirthdays || !silent)) {
+        birthdaysError = e.toString().replaceFirst('Exception: ', '');
+      }
+    } finally {
+      if (generation == _birthdayFetchGeneration) {
+        isBirthdaysLoading = false;
+        notifyListeners();
       }
     }
-
-    isBirthdaysLoading = false;
-    notifyListeners();
   }
 
   String _companyDateKey() {
@@ -1807,72 +2180,128 @@ class HRProvider extends ChangeNotifier {
     return '${indiaNow.year}-${indiaNow.month}-${indiaNow.day}';
   }
 
-  void _computeLocalBirthdays() {
-    final now = DateTime.now();
-    todayBirthdays = [];
-    upcomingBirthdays = [];
-    for (final staff in staffList) {
-      if (staff.dateOfBirth.isEmpty) continue;
-      if (staff.status == 'resigned') continue;
-      try {
-        final parts = staff.dateOfBirth.split('-');
-        if (parts.length < 3) continue;
-        final month = int.parse(parts[1]);
-        final day = int.parse(parts[2]);
-        // Adjust Feb 29 for non-leap years
-        int effectiveDay = day;
-        if (month == 2 && day == 29) {
-          final isLeap =
-              (now.year % 4 == 0 && now.year % 100 != 0) || now.year % 400 == 0;
-          if (!isLeap) effectiveDay = 28;
-        }
-        final birthdayThisYear = DateTime(now.year, month, effectiveDay);
-        final isToday = birthdayThisYear.month == now.month &&
-            birthdayThisYear.day == now.day;
-        int daysUntil = birthdayThisYear
+  List<Staff> get _allKnownStaffForBirthdays {
+    if (staffList.isNotEmpty) return staffList;
+    if (employeeDirectory.isNotEmpty) return employeeDirectory;
+    return _allEmployeesSnapshot;
+  }
+
+  List<BirthdayItem> _mergeBirthdayLists(
+    List<BirthdayItem> primary,
+    List<BirthdayItem> secondary,
+  ) {
+    final merged = <BirthdayItem>[...primary];
+    final seenIds = <String>{
+      for (final b in primary)
+        if (b.id.isNotEmpty) b.id,
+      for (final b in primary)
+        if (b.employeeId.isNotEmpty) b.employeeId.toUpperCase(),
+    };
+    final seenNames = <String>{
+      for (final b in primary)
+        if (b.name.trim().isNotEmpty) b.name.trim().toLowerCase(),
+    };
+
+    for (final item in secondary) {
+      final matchesId = item.id.isNotEmpty && seenIds.contains(item.id);
+      final matchesEmpId = item.employeeId.isNotEmpty &&
+          seenIds.contains(item.employeeId.toUpperCase());
+      final matchesName = item.name.trim().isNotEmpty &&
+          seenNames.contains(item.name.trim().toLowerCase());
+      if (matchesId || matchesEmpId || matchesName) continue;
+      merged.add(item);
+      if (item.id.isNotEmpty) seenIds.add(item.id);
+      if (item.employeeId.isNotEmpty) {
+        seenIds.add(item.employeeId.toUpperCase());
+      }
+      if (item.name.trim().isNotEmpty) {
+        seenNames.add(item.name.trim().toLowerCase());
+      }
+    }
+    return merged;
+  }
+
+  ({List<BirthdayItem> today, List<BirthdayItem> upcoming})
+      _computeMatchingLocalBirthdays() {
+    final now = _kolkataToday();
+    final todayList = <BirthdayItem>[];
+    final upcomingList = <BirthdayItem>[];
+    const monthNames = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec',
+    ];
+
+    for (final staff in _allKnownStaffForBirthdays) {
+      if (staff.dateOfBirth.trim().isEmpty) continue;
+      final statusLower = staff.status.trim().toLowerCase();
+      if (statusLower == 'resigned' ||
+          statusLower == 'inactive' ||
+          statusLower == 'deleted') {
+        continue;
+      }
+
+      final dobParts = Staff.parseCalendarDateParts(staff.dateOfBirth);
+      if (dobParts == null) continue;
+      final month = dobParts.month;
+      final day = dobParts.day;
+
+      int effectiveDay = day;
+      if (month == 2 && day == 29) {
+        final isLeap =
+            (now.year % 4 == 0 && now.year % 100 != 0) || now.year % 400 == 0;
+        if (!isLeap) effectiveDay = 28;
+      }
+
+      final birthdayThisYear = DateTime(now.year, month, effectiveDay);
+      final isToday = birthdayThisYear.month == now.month &&
+          birthdayThisYear.day == now.day;
+      int daysUntil = birthdayThisYear
+          .difference(DateTime(now.year, now.month, now.day))
+          .inDays;
+      if (daysUntil < 0) {
+        final birthdayNextYear = DateTime(now.year + 1, month, effectiveDay);
+        daysUntil = birthdayNextYear
             .difference(DateTime(now.year, now.month, now.day))
             .inDays;
-        if (daysUntil < 0) {
-          // Birthday has passed this year, check next year
-          final birthdayNextYear = DateTime(now.year + 1, month, effectiveDay);
-          daysUntil = birthdayNextYear
-              .difference(DateTime(now.year, now.month, now.day))
-              .inDays;
-        }
-        const monthNames = [
-          'Jan',
-          'Feb',
-          'Mar',
-          'Apr',
-          'May',
-          'Jun',
-          'Jul',
-          'Aug',
-          'Sep',
-          'Oct',
-          'Nov',
-          'Dec'
-        ];
-        final item = BirthdayItem(
-          id: staff.id,
-          employeeId: staff.id,
-          name: staff.name,
-          department: staff.department,
-          designation: staff.designation,
-          birthdayFormatted: '${monthNames[month - 1]} $effectiveDay',
-          birthdayMonth: month,
-          birthdayDay: effectiveDay,
-          daysUntil: daysUntil,
-          isToday: isToday,
-        );
-        if (isToday) {
-          todayBirthdays.add(item);
-        } else if (daysUntil <= 30 && daysUntil > 0) {
-          upcomingBirthdays.add(item);
-        }
-      } catch (_) {}
+      }
+
+      final item = BirthdayItem(
+        id: staff.id,
+        employeeId: staff.employeeId.isNotEmpty ? staff.employeeId : staff.id,
+        name: staff.name,
+        department: staff.department,
+        designation: staff.designation,
+        birthdayFormatted: '${monthNames[month - 1]} $effectiveDay',
+        birthdayMonth: month,
+        birthdayDay: effectiveDay,
+        daysUntil: daysUntil,
+        isToday: isToday,
+      );
+      if (isToday) {
+        todayList.add(item);
+      } else if (daysUntil <= 30 && daysUntil > 0) {
+        upcomingList.add(item);
+      }
     }
-    upcomingBirthdays.sort((a, b) => a.daysUntil.compareTo(b.daysUntil));
+    upcomingList.sort((a, b) => a.daysUntil.compareTo(b.daysUntil));
+    todayList.sort((a, b) => a.name.compareTo(b.name));
+    return (today: todayList, upcoming: upcomingList);
+  }
+
+  void _computeLocalBirthdays() {
+    final res = _computeMatchingLocalBirthdays();
+    todayBirthdays = res.today;
+    upcomingBirthdays = res.upcoming;
   }
 
   void _initDepartments() {
@@ -2035,6 +2464,11 @@ class HRProvider extends ChangeNotifier {
                 (staffData['email'] ?? '').toString().toLowerCase())
             .firstOrNull;
         syncLocal(created);
+        unawaited(fetchBirthdays(
+          isStaff: isStaffUser,
+          forceRefresh: true,
+          silent: true,
+        ));
         return true;
       } else {
         syncLocal();
@@ -2175,6 +2609,13 @@ class HRProvider extends ChangeNotifier {
         await fetchEmployeeDetails(id);
       }
       syncLocal();
+      if (ApiService.hasToken) {
+        unawaited(fetchBirthdays(
+          isStaff: isStaffUser,
+          forceRefresh: true,
+          silent: true,
+        ));
+      }
       return true;
     } catch (e) {
       final message = _cleanEmployeeError(e);
@@ -2550,6 +2991,15 @@ class HRProvider extends ChangeNotifier {
     if (apiIdx != -1) {
       apiLeaveRecords[apiIdx] =
           _copyLeaveWithStatus(apiLeaveRecords[apiIdx], status, reason: reason);
+    }
+
+    final selfIdx = _selfLeaveRecords.indexWhere((r) => r.id == id);
+    if (selfIdx != -1) {
+      _selfLeaveRecords[selfIdx] = _copyLeaveWithStatus(
+        _selfLeaveRecords[selfIdx],
+        status,
+        reason: reason,
+      );
     }
 
     final notifIdx = _notificationLeaves.indexWhere((r) => r.id == id);
@@ -3264,6 +3714,8 @@ class HRProvider extends ChangeNotifier {
     isLeaveBalanceLoading = false;
     hasLoadedLeaveBalance = false;
     _approvedLeavesCache = [];
+    _selfLeaveRecords = [];
+    _selectedDashboardLeaveMonth = null;
     _allEmployeesSnapshot = [];
     _notificationLeaves = [];
     hasLoadedNotificationLeaves = false;
@@ -3276,8 +3728,13 @@ class HRProvider extends ChangeNotifier {
     hasLoadedNotifications = false;
     isNotificationsLoading = false;
     attendanceRequests = [];
+    _birthdayFetchGeneration++;
     todayBirthdays = [];
+    upcomingBirthdays = [];
+    isBirthdaysLoading = false;
+    birthdaysError = null;
     hasLoadedApiBirthdays = false;
+    _birthdaysLoadedForCompanyDate = null;
     payrollConflicts = [];
     departmentChatThreads = [];
     _loadedApiDepartmentChatKeys.clear();
@@ -4785,19 +5242,6 @@ class HRProvider extends ChangeNotifier {
         isStaff: isStaffUser,
       ).timeout(const Duration(seconds: 4));
       _applyLeaveBalanceResponse(res);
-      if (!isStaffUser && apiLeaveBalanceData?['organizationUsage'] == null) {
-        try {
-          final usageRes = await ApiService.getLeaveUsageSummary(year: year)
-              .timeout(const Duration(seconds: 3));
-          final usageData = usageRes['data'];
-          if (usageData is Map &&
-              (usageData['byType'] is Map || usageData['leaveTypes'] is List)) {
-            apiOrganizationLeaveUsage = Map<String, dynamic>.from(usageData);
-          }
-        } catch (_) {
-          // Non-fatal fallback when backend does not expose usage-summary separately
-        }
-      }
     } catch (_) {
       // Non-fatal: dashboard continues with approved leave fallback if balance endpoint unavailable
     } finally {
@@ -4805,6 +5249,25 @@ class HRProvider extends ChangeNotifier {
         isLeaveBalanceLoading = false;
         notifyListeners();
       }
+    }
+  }
+
+  /// Loads unfiltered leave records in the background so the signed-in HR user's
+  /// dashboard card always reflects all of their own requests regardless of Leave
+  /// Management screen filters or pagination.
+  Future<void> loadSelfLeaveRequests() async {
+    if (isStaffUser || !ApiService.hasToken) return;
+    try {
+      final empId = _currentUser?.employeeId.trim() ?? '';
+      final result = await ApiService.getLeavesPage(
+        page: 1,
+        limit: 100,
+        employeeId: empId.isNotEmpty ? empId : null,
+      ).timeout(const Duration(seconds: 4));
+      _selfLeaveRecords = result.leaves;
+      notifyListeners();
+    } catch (_) {
+      // Non-fatal: falls back to apiLeaveRecords
     }
   }
 
@@ -4842,6 +5305,17 @@ class HRProvider extends ChangeNotifier {
           if (metricsRes['data'] is Map<String, dynamic>) {
             apiDashboardMetrics = metricsRes['data'] as Map<String, dynamic>;
             _applyShiftResponse(apiDashboardMetrics);
+            final rawDashBirthdays = apiDashboardMetrics?['todayBirthdays'];
+            if (rawDashBirthdays is List) {
+              todayBirthdays = rawDashBirthdays
+                  .whereType<Map>()
+                  .map((b) => BirthdayItem.fromJson(Map<String, dynamic>.from(b)))
+                  .toList();
+              hasLoadedApiBirthdays = true;
+              _birthdaysLoadedForCompanyDate = _companyDateKey();
+              birthdaysError = null;
+              isBirthdaysLoading = false;
+            }
             final orgUsage = apiDashboardMetrics?['organizationUsage'] ??
                 apiDashboardMetrics?['leaveUsageSummary'];
             if (orgUsage is Map &&
@@ -5021,8 +5495,61 @@ class HRProvider extends ChangeNotifier {
               medicalDocumentPath: medicalDocumentPath,
             );
       _applyLeaveBalanceResponse(res);
+      final dataRaw = res['data'];
+      if (dataRaw is Map) {
+        final createdMap = Map<String, dynamic>.from(dataRaw);
+        final createdId =
+            (createdMap['_id'] ?? createdMap['id'] ?? '').toString().trim();
+        if (createdId.isNotEmpty) {
+          final user = _currentUser;
+          final createdLeave = LeaveRequest(
+            id: createdId,
+            staffId: (createdMap['employeeId'] ??
+                    createdMap['staffId'] ??
+                    user?.employeeId ??
+                    user?.id ??
+                    '')
+                .toString(),
+            employeeName: (createdMap['employeeName'] ?? user?.name ?? '')
+                .toString(),
+            employeeEmail: (createdMap['employeeEmail'] ?? user?.email ?? '')
+                .toString(),
+            department: (createdMap['department'] ?? user?.department ?? '')
+                .toString(),
+            leaveType: (createdMap['leaveType'] ?? leaveType).toString(),
+            fromDate: (createdMap['startDate'] ?? fromDate)
+                .toString()
+                .split('T')
+                .first,
+            toDate:
+                (createdMap['endDate'] ?? toDate).toString().split('T').first,
+            durationType:
+                (createdMap['durationType'] ?? durationType).toString(),
+            halfDaySession:
+                (createdMap['halfDaySession'] ?? halfDaySession)?.toString(),
+            totalDays: (createdMap['totalDays'] as num?)?.toDouble() ??
+                (durationType.toUpperCase() == 'HALF_DAY' ? 0.5 : null),
+            reason: (createdMap['reason'] ?? reason).toString(),
+            status: (createdMap['status'] ?? 'Pending').toString(),
+          );
+          final selfIdx =
+              _selfLeaveRecords.indexWhere((l) => l.id == createdId);
+          if (selfIdx != -1) {
+            _selfLeaveRecords[selfIdx] = createdLeave;
+          } else {
+            _selfLeaveRecords.insert(0, createdLeave);
+          }
+          final apiIdx = apiLeaveRecords.indexWhere((l) => l.id == createdId);
+          if (apiIdx != -1) {
+            apiLeaveRecords[apiIdx] = createdLeave;
+          } else {
+            apiLeaveRecords.insert(0, createdLeave);
+          }
+        }
+      }
       await Future.wait([
         loadLeaves(page: 1),
+        loadSelfLeaveRequests(),
         loadLeaveBalance(silent: true),
         loadNotifications(forceRefresh: true),
       ]);
@@ -5632,7 +6159,11 @@ class HRProvider extends ChangeNotifier {
         // 5. Today's Birthdays
         () async {
           if (ApiService.hasToken || hasLoadedApiBirthdays) {
-            await fetchBirthdays(isStaff: false, forceRefresh: forceRefresh);
+            await fetchBirthdays(
+              isStaff: false,
+              forceRefresh: forceRefresh,
+              silent: true,
+            );
           }
         }(),
         // 6. Unread Department Chat Threads
@@ -6332,6 +6863,13 @@ class HRProvider extends ChangeNotifier {
       }
     }
 
+    final sIdx = _selfLeaveRecords.indexWhere((l) => l.id == leaveId);
+    if (sIdx != -1) {
+      _selfLeaveRecords[sIdx] = newLeave;
+    } else if (!isStaffUser) {
+      _selfLeaveRecords.insert(0, newLeave);
+    }
+
     if (hasLoadedNotificationLeaves) {
       final nIdx = _notificationLeaves.indexWhere((l) => l.id == leaveId);
       if (nIdx != -1) {
@@ -6384,6 +6922,12 @@ class HRProvider extends ChangeNotifier {
           status: 'cancelled',
         );
       }
+    }
+
+    final sIdx = _selfLeaveRecords.indexWhere((l) => l.id == leaveId);
+    if (sIdx != -1) {
+      _selfLeaveRecords[sIdx] =
+          _copyLeaveWithStatus(_selfLeaveRecords[sIdx], 'cancelled');
     }
 
     if (hasLoadedNotificationLeaves) {
@@ -6573,10 +7117,21 @@ class HRProvider extends ChangeNotifier {
     final leaveStaffId = leave.staffId.trim();
     if (leaveStaffId.isNotEmpty) {
       if (leaveStaffId == staff.id.trim()) return true;
+      if (_authenticatedUserId != null &&
+          _authenticatedUserId!.trim().isNotEmpty &&
+          leaveStaffId == _authenticatedUserId!.trim()) {
+        return true;
+      }
       if (staff.employeeId.trim().isNotEmpty &&
           leaveStaffId.toUpperCase() == staff.employeeId.trim().toUpperCase()) {
         return true;
       }
+    }
+    if (leave.employeeEmail.trim().isNotEmpty &&
+        staff.email.trim().isNotEmpty &&
+        leave.employeeEmail.trim().toLowerCase() ==
+            staff.email.trim().toLowerCase()) {
+      return true;
     }
     return leave.employeeName.trim().isNotEmpty &&
         staff.name.trim().isNotEmpty &&

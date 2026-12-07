@@ -802,7 +802,10 @@ class ApiService {
   }
 
   static Future<List<Staff>> getEmployees() async {
-    final response = await client.get(_employeeUri(null), headers: _headers());
+    final response = await client.get(
+      _employeeUri(null, const {'limit': '100'}),
+      headers: _headers(),
+    );
     if (response.statusCode != 200) {
       throw Exception(_employeeError(response, 'Failed to load employees'));
     }
@@ -2029,20 +2032,40 @@ class ApiService {
     int daysAhead = 30,
     bool? isStaff,
   }) async {
+    Future<http.Response> fetchEndpoint(String path) => client
+        .get(
+          Uri.parse('$baseUrl$path'),
+          headers: _headers(),
+        )
+        .timeout(const Duration(seconds: 8));
+
     try {
-      final response = await client.get(
-        Uri.parse('$baseUrl/api/birthdays/today'),
-        headers: _headers(),
-      );
+      var response = await fetchEndpoint('/api/birthdays/today');
+      if (response.statusCode == 404) {
+        final fallbackPath =
+            (isStaff ?? isStaffRole) ? '/api/staff/birthdays' : '/api/hr/birthdays';
+        response = await fetchEndpoint(fallbackPath);
+      }
       if (response.statusCode == 200) {
         final json = jsonDecode(response.body);
-        final data = json['data'] ?? json;
-        final List todayRaw =
-            data is List ? data : (data['birthdays'] ?? data['today'] ?? []);
+        if (json is Map && json['success'] == false) {
+          return {
+            'today': <BirthdayItem>[],
+            'totalToday': 0,
+            'error': json['message']?.toString() ?? 'Failed to load birthdays',
+          };
+        }
+        final data = json is Map ? (json['data'] ?? json) : json;
+        final List todayRaw = data is List
+            ? data
+            : (data is Map ? (data['birthdays'] ?? data['today'] ?? []) : []);
         return {
-          'today': todayRaw.map((b) => BirthdayItem.fromJson(b)).toList(),
+          'today': todayRaw
+              .whereType<Map>()
+              .map((b) => BirthdayItem.fromJson(Map<String, dynamic>.from(b)))
+              .toList(),
           'totalToday': data is Map
-              ? data['totalToday'] ?? todayRaw.length
+              ? data['totalToday'] ?? data['total'] ?? todayRaw.length
               : todayRaw.length,
         };
       }

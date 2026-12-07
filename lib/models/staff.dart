@@ -114,10 +114,90 @@ class Staff {
       paidLeaveAllowance:
           int.tryParse(json['paidLeaveAllowance']?.toString() ?? '') ?? 1,
       salaryHistory: history,
-      dateOfBirth: json['dateOfBirth'] != null
-          ? json['dateOfBirth'].toString().split('T')[0]
-          : (json['dob']?.toString() ?? ''),
+      dateOfBirth: _normalizeDobForModel(json['dateOfBirth'] ?? json['dob']),
     );
+  }
+
+  /// Parses ISO (`YYYY-MM-DD`, `YYYY-MM-DDTHH:mm:ss...`), slash, or DD-MM-YYYY
+  /// calendar dates without timezone day-shift bugs.
+  static ({int year, int month, int day})? parseCalendarDateParts(String raw) {
+    final trimmed = raw.trim();
+    if (trimmed.isEmpty) return null;
+
+    final isoDateMatch = RegExp(
+      r'^(\d{4})-(\d{1,2})-(\d{1,2})(?:$|T00:00:00(?:\.\d+)?Z?$|\s+00:00:00$)',
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (isoDateMatch != null) {
+      final y = int.tryParse(isoDateMatch.group(1)!);
+      final m = int.tryParse(isoDateMatch.group(2)!);
+      final d = int.tryParse(isoDateMatch.group(3)!);
+      if (y != null &&
+          m != null &&
+          d != null &&
+          m >= 1 &&
+          m <= 12 &&
+          d >= 1 &&
+          d <= 31) {
+        return (year: y, month: m, day: d);
+      }
+    }
+
+    final dmyMatch = RegExp(r'^(\d{1,2})[/\-](\d{1,2})[/\-](\d{4})$')
+        .firstMatch(trimmed);
+    if (dmyMatch != null) {
+      final d = int.tryParse(dmyMatch.group(1)!);
+      final m = int.tryParse(dmyMatch.group(2)!);
+      final y = int.tryParse(dmyMatch.group(3)!);
+      if (y != null &&
+          m != null &&
+          d != null &&
+          m >= 1 &&
+          m <= 12 &&
+          d >= 1 &&
+          d <= 31) {
+        return (year: y, month: m, day: d);
+      }
+    }
+
+    final ymdSlash = RegExp(r'^(\d{4})/(\d{1,2})/(\d{1,2})$')
+        .firstMatch(trimmed);
+    if (ymdSlash != null) {
+      final y = int.tryParse(ymdSlash.group(1)!);
+      final m = int.tryParse(ymdSlash.group(2)!);
+      final d = int.tryParse(ymdSlash.group(3)!);
+      if (y != null &&
+          m != null &&
+          d != null &&
+          m >= 1 &&
+          m <= 12 &&
+          d >= 1 &&
+          d <= 31) {
+        return (year: y, month: m, day: d);
+      }
+    }
+
+    final parsed = DateTime.tryParse(trimmed);
+    if (parsed == null) return null;
+    final companyCal =
+        parsed.toUtc().add(const Duration(hours: 5, minutes: 30));
+    return (
+      year: companyCal.year,
+      month: companyCal.month,
+      day: companyCal.day,
+    );
+  }
+
+  static String _normalizeDobForModel(dynamic rawDob) {
+    if (rawDob == null) return '';
+    final str = rawDob.toString().trim();
+    if (str.isEmpty) return '';
+    final parts = parseCalendarDateParts(str);
+    if (parts == null) return str.split('T').first;
+    final y = parts.year.toString().padLeft(4, '0');
+    final m = parts.month.toString().padLeft(2, '0');
+    final d = parts.day.toString().padLeft(2, '0');
+    return '$y-$m-$d';
   }
 
   Map<String, dynamic> toJson() {
@@ -146,29 +226,23 @@ class Staff {
   /// Returns friendly Birthday string (Month & Day only, hiding birth year from general public)
   String get birthdayFormatted {
     if (dateOfBirth.isEmpty) return '';
-    try {
-      final parts = dateOfBirth.split('-');
-      if (parts.length >= 3) {
-        final month = int.tryParse(parts[1]) ?? 1;
-        final day = int.tryParse(parts[2]) ?? 1;
-        const months = [
-          'Jan',
-          'Feb',
-          'Mar',
-          'Apr',
-          'May',
-          'Jun',
-          'Jul',
-          'Aug',
-          'Sep',
-          'Oct',
-          'Nov',
-          'Dec'
-        ];
-        return '${months[month - 1]} $day';
-      }
-    } catch (_) {}
-    return dateOfBirth;
+    final parts = parseCalendarDateParts(dateOfBirth);
+    if (parts == null) return dateOfBirth;
+    const months = [
+      'Jan',
+      'Feb',
+      'Mar',
+      'Apr',
+      'May',
+      'Jun',
+      'Jul',
+      'Aug',
+      'Sep',
+      'Oct',
+      'Nov',
+      'Dec'
+    ];
+    return '${months[parts.month - 1]} ${parts.day}';
   }
 
   Staff copyWith({

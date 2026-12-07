@@ -189,14 +189,19 @@ void main() {
       expect(find.text('Checkout'), findsOneWidget);
       expect(find.text('Lunch / Tea Break'), findsOneWidget);
 
-      expect(find.text('Annual Leave Quota • 2025'), findsOneWidget);
+      expect(
+        find.text('My Leave Requests • ${provider.dashboardLeaveMonthLabel}'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Annual Leave Quota'), findsNothing);
+      expect(find.textContaining('Available', findRichText: true), findsNothing);
       expect(find.text('+ Request Leave'), findsOneWidget);
       expect(find.text('Sick Leave'), findsOneWidget);
       expect(find.text('Paid / Casual Leave'), findsOneWidget);
-      expect(find.textContaining('6 Available'), findsOneWidget);
-      expect(find.text('Used: 2'), findsOneWidget);
-      expect(find.textContaining('10 Available'), findsOneWidget);
-      expect(find.text('Used: 4'), findsOneWidget);
+      expect(find.text('Medical Leave'), findsOneWidget);
+      expect(find.text('Earned / Annual Leave'), findsOneWidget);
+      expect(find.text('0 Requests', findRichText: true), findsNWidgets(4));
+      expect(find.text('Used: 0'), findsNWidgets(4));
     });
 
     testWidgets(
@@ -254,7 +259,12 @@ void main() {
       tester.view.devicePixelRatio = 1.0;
       addTearDown(() => tester.view.resetPhysicalSize());
 
-      final currentYear = DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30)).year;
+      final istNow =
+          DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final currentYear = istNow.year;
+      final currentMonth = istNow.month.toString().padLeft(2, '0');
+      final otherMonth =
+          (istNow.month == 1 ? 2 : istNow.month - 1).toString().padLeft(2, '0');
       final provider = HRProvider();
       provider.setCurrentUserForTesting(_createHrAdmin());
       provider.hasLoadedApiDashboard = true;
@@ -266,8 +276,8 @@ void main() {
           staffId: 'emp_hr_1',
           employeeName: 'Super Admin',
           leaveType: 'Sick Leave',
-          fromDate: '$currentYear-02-10',
-          toDate: '$currentYear-02-11',
+          fromDate: '$currentYear-$currentMonth-10',
+          toDate: '$currentYear-$currentMonth-11',
           reason: 'Fever',
           status: 'Approved',
         ),
@@ -276,9 +286,20 @@ void main() {
           staffId: 'emp_hr_1',
           employeeName: 'Super Admin',
           leaveType: 'Casual Leave',
-          fromDate: '$currentYear-03-01',
-          toDate: '$currentYear-03-03',
+          fromDate: '$currentYear-$currentMonth-01',
+          toDate: '$currentYear-$currentMonth-03',
           reason: 'Travel',
+          status: 'Approved',
+        ),
+        // Different month in the same year -> must NOT aggregate into current month
+        LeaveRequest(
+          id: 'l_other_month',
+          staffId: 'emp_hr_1',
+          employeeName: 'Super Admin',
+          leaveType: 'Earned Leave',
+          fromDate: '$currentYear-$otherMonth-05',
+          toDate: '$currentYear-$otherMonth-07',
+          reason: 'Other month vacation',
           status: 'Approved',
         ),
       ];
@@ -286,10 +307,15 @@ void main() {
       await tester.pumpWidget(wrapDashboard(provider));
       await tester.pump();
 
-      expect(find.text('Annual Leave Quota • $currentYear'), findsOneWidget);
-      expect(find.textContaining('4 Available'), findsOneWidget);
+      expect(
+        find.text('My Leave Requests • ${provider.dashboardLeaveMonthLabel}'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Annual Leave Quota'), findsNothing);
+      expect(find.textContaining('Available', findRichText: true), findsNothing);
+      expect(find.text('1 Request', findRichText: true), findsNWidgets(2));
+      expect(find.text('0 Requests', findRichText: true), findsNWidgets(2));
       expect(find.text('Used: 2'), findsOneWidget);
-      expect(find.textContaining('7 Available'), findsOneWidget);
       expect(find.text('Used: 3'), findsOneWidget);
     });
 
@@ -305,6 +331,7 @@ void main() {
       String? startedBreakType;
       bool calledBreakEnd = false;
       Map<String, dynamic>? submittedLeaveBody;
+      final List<Map<String, dynamic>> createdLeaves = [];
 
       Map<String, dynamic> currentShiftSummary = {
         'shiftWindow': '09:00 - 18:00',
@@ -474,11 +501,24 @@ void main() {
             'SICK': {'available': 5.5, 'used': 0.5},
             'CASUAL': {'available': 9, 'used': 3},
           };
+          final createdRecord = {
+            '_id': 'leave_new_1',
+            'employeeId': 'EMP001',
+            'employeeName': 'Super Admin',
+            'leaveType': submittedLeaveBody!['leaveType'] ?? 'CASUAL',
+            'startDate': submittedLeaveBody!['startDate'] ?? '2026-12-07',
+            'endDate': submittedLeaveBody!['endDate'] ?? '2026-12-07',
+            'durationType': submittedLeaveBody!['durationType'] ?? 'FULL_DAY',
+            'totalDays': 1,
+            'reason': submittedLeaveBody!['reason'] ?? 'Family appointment',
+            'status': 'PENDING',
+          };
+          createdLeaves.insert(0, createdRecord);
           return http.Response(
             jsonEncode({
               'success': true,
               'data': {
-                '_id': 'leave_new_1',
+                ...createdRecord,
                 'leaveBalances': {
                   'year': 2026,
                   'balances': currentBalances,
@@ -494,8 +534,12 @@ void main() {
             jsonEncode({
               'success': true,
               'data': {
-                'leaves': [],
-                'pagination': {'total': 0, 'page': 1, 'totalPages': 1}
+                'leaves': createdLeaves,
+                'pagination': {
+                  'total': createdLeaves.length,
+                  'page': 1,
+                  'totalPages': 1,
+                }
               }
             }),
             200,
@@ -511,12 +555,15 @@ void main() {
       await tester.pumpWidget(wrapDashboard(provider));
       await tester.pumpAndSettle();
 
-      // Verify initial shift & leave-balance endpoint hydration
+      // Verify initial shift & HR self leave requests hydration (no quota numbers)
       expect(find.text('NOT CHECKED IN'), findsOneWidget);
       expect(find.text('Today • 09:00 AM – 06:00 PM'), findsOneWidget);
-      expect(find.text('Annual Leave Quota • 2026'), findsOneWidget);
-      expect(find.textContaining('6 Available'), findsOneWidget);
-      expect(find.textContaining('10 Available'), findsOneWidget);
+      expect(
+        find.text('My Leave Requests • ${provider.dashboardLeaveMonthLabel}'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Available', findRichText: true), findsNothing);
+      expect(find.text('0 Requests', findRichText: true), findsNWidgets(4));
 
       // 1. Check-in -> updates status & duration immediately
       await tester.ensureVisible(
@@ -567,10 +614,8 @@ void main() {
       expect(submittedLeaveBody!['leaveType'], 'CASUAL');
       expect(submittedLeaveBody!['durationType'], 'FULL_DAY');
       expect(submittedLeaveBody!['reason'], 'Family appointment');
-      expect(find.textContaining('5.5 Available'), findsOneWidget);
-      expect(find.text('Used: 0.5'), findsOneWidget);
-      expect(find.textContaining('9 Available'), findsOneWidget);
-      expect(find.text('Used: 3'), findsOneWidget);
+      expect(find.text('1 Request', findRichText: true), findsOneWidget);
+      expect(find.textContaining('1 Pending (1d)'), findsOneWidget);
     });
 
     test('Staff role routes check-in/leave requests to /api/staff/* endpoints',
@@ -1064,7 +1109,21 @@ void main() {
       addTearDown(() => tester.view.resetPhysicalSize());
 
       final provider = HRProvider();
-      provider.setCurrentUserForTesting(_createHrAdmin());
+      provider.setCurrentUserForTesting(
+        Staff(
+          id: 'emp_staff_6',
+          employeeId: 'TECH006',
+          name: 'Tech Staff',
+          email: 'tech6@company.com',
+          phoneNumber: '+919876543216',
+          department: 'Tech',
+          role: 'staff',
+          joinDate: '2024-01-01',
+          status: 'active',
+          onLeaveToday: false,
+          workMode: 'Office',
+        ),
+      );
       provider.hasLoadedApiDashboard = true;
       provider.hasLoadedLeaveBalance = true;
       provider.apiLeaveBalanceData = {
@@ -1121,8 +1180,8 @@ void main() {
       provider.apiLeaveRecords = [
         LeaveRequest(
           id: 'lr_real_1',
-          staffId: 'emp_hr_1',
-          employeeName: 'Super Admin',
+          staffId: 'emp_staff_6',
+          employeeName: 'Tech Staff',
           leaveType: 'Casual Leave',
           fromDate: '2026-12-10',
           toDate: '2026-12-10',
@@ -1266,7 +1325,7 @@ void main() {
     });
 
     testWidgets(
-        'HR Dashboard Leave Balance & Quick Request displays 4 distinct leave categories with dynamic org counts and updates live',
+        'HR Dashboard Leave Balance & Quick Request displays only the signed-in HR user own submitted requests across all 4 categories (never Annual Quota, Available, or team counts)',
         (tester) async {
       tester.view.physicalSize = const Size(1400, 1000);
       tester.view.devicePixelRatio = 1.0;
@@ -1276,67 +1335,136 @@ void main() {
         ApiService.client = http.Client();
       });
 
-      bool approvedOnce = false;
-      ApiService.setTokens(accessToken: 'test_jwt_org_leave', role: 'HR');
+      final istNow =
+          DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final activeYear = istNow.year;
+      final activeMonth = istNow.month;
+      final mm = activeMonth.toString().padLeft(2, '0');
+      final otherMonth = activeMonth == 1 ? 2 : activeMonth - 1;
+      final otherMm = otherMonth.toString().padLeft(2, '0');
+
+      final hrLeaves = <Map<String, dynamic>>[
+        {
+          '_id': 'hr_lv_1',
+          'employeeId': 'EMP001',
+          'employeeName': 'Super Admin',
+          'leaveType': 'SICK',
+          'startDate': '$activeYear-$mm-12',
+          'endDate': '$activeYear-$mm-12',
+          'durationType': 'FULL_DAY',
+          'totalDays': 1,
+          'reason': 'Fever',
+          'status': 'APPROVED',
+        },
+        {
+          '_id': 'hr_lv_2',
+          'employeeId': 'EMP001',
+          'employeeName': 'Super Admin',
+          'leaveType': 'MEDICAL',
+          'startDate': '$activeYear-$mm-04',
+          'endDate': '$activeYear-$mm-04',
+          'durationType': 'HALF_DAY',
+          'halfDaySession': 'FORENOON',
+          'totalDays': 0.5,
+          'reason': 'Dental follow-up',
+          'status': 'APPROVED',
+        },
+        {
+          '_id': 'hr_lv_3',
+          'employeeId': 'EMP001',
+          'employeeName': 'Super Admin',
+          'leaveType': 'SICK',
+          'startDate': '$activeYear-$mm-10',
+          'endDate': '$activeYear-$mm-10',
+          'durationType': 'HALF_DAY',
+          'halfDaySession': 'AFTERNOON',
+          'totalDays': 0.5,
+          'reason': 'Doctor visit',
+          'status': 'PENDING',
+        },
+        // Same HR user in another month of the same year -> MUST BE EXCLUDED from active month view
+        {
+          '_id': 'hr_lv_other_month',
+          'employeeId': 'EMP001',
+          'employeeName': 'Super Admin',
+          'leaveType': 'CASUAL',
+          'startDate': '$activeYear-$otherMm-05',
+          'endDate': '$activeYear-$otherMm-06',
+          'durationType': 'FULL_DAY',
+          'totalDays': 2,
+          'reason': 'Previous month trip',
+          'status': 'APPROVED',
+        },
+        // Other employee leaves in active month must NOT be counted in HR's card
+        {
+          '_id': 'other_lv_1',
+          'employeeId': 'EMP999',
+          'employeeName': 'Other Employee',
+          'leaveType': 'CASUAL',
+          'startDate': '$activeYear-$mm-15',
+          'endDate': '$activeYear-$mm-18',
+          'durationType': 'FULL_DAY',
+          'totalDays': 4,
+          'reason': 'Trip',
+          'status': 'APPROVED',
+        },
+      ];
+
+      ApiService.setTokens(accessToken: 'test_jwt_hr_self_reqs', role: 'HR');
       ApiService.client = MockClient((request) async {
         final path = request.url.path;
         if (path == '/api/hr/leaves/balance' || path == '/api/hr/leave-balance') {
-          final sickEmp = approvedOnce ? 3 : 2;
-          final sickDays = approvedOnce ? 4.5 : 3;
           return http.Response(
             jsonEncode({
               'success': true,
               'data': {
-                'year': 2026,
+                'year': activeYear,
                 'balances': {
-                  'SICK': {'available': 12, 'used': 0},
+                  'SICK': {'available': 11, 'used': 1},
                   'CASUAL': {'available': 12, 'used': 0},
-                  'MEDICAL': {'available': 12, 'used': 0},
+                  'MEDICAL': {'available': 11.5, 'used': 0.5},
                   'ANNUAL': {'available': 12, 'used': 0},
-                },
-                'organizationUsage': {
-                  'year': 2026,
-                  'byType': {
-                    'SICK': {
-                      'key': 'SICK',
-                      'label': 'Sick Leave',
-                      'employeesCount': sickEmp,
-                      'usedDays': sickDays,
-                    },
-                    'CASUAL': {
-                      'key': 'CASUAL',
-                      'label': 'Paid / Casual Leave',
-                      'employeesCount': 1,
-                      'usedDays': 1.5,
-                    },
-                    'MEDICAL': {
-                      'key': 'MEDICAL',
-                      'label': 'Medical Leave',
-                      'employeesCount': 2,
-                      'usedDays': 2.5,
-                    },
-                    'ANNUAL': {
-                      'key': 'ANNUAL',
-                      'label': 'Earned / Annual Leave',
-                      'employeesCount': 0,
-                      'usedDays': 0,
-                    },
-                  },
                 },
               },
             }),
             200,
           );
         }
-        if (path.contains('/api/hr/leaves/') && path.endsWith('/approve')) {
-          approvedOnce = true;
-          return http.Response(jsonEncode({'success': true, 'data': {}}), 200);
+        if (path == '/api/hr/leaves' && request.method == 'POST') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          final newRec = {
+            '_id': 'hr_lv_new',
+            'employeeId': 'EMP001',
+            'employeeName': 'Super Admin',
+            'leaveType': body['leaveType'] ?? 'ANNUAL',
+            'startDate': body['startDate'] ?? '$activeYear-$mm-01',
+            'endDate': body['endDate'] ?? '$activeYear-$mm-02',
+            'durationType': body['durationType'] ?? 'FULL_DAY',
+            'totalDays': 2,
+            'reason': body['reason'] ?? 'Vacation',
+            'status': 'PENDING',
+          };
+          hrLeaves.insert(0, newRec);
+          return http.Response(jsonEncode({'success': true, 'data': newRec}), 201);
         }
         if (path == '/api/hr/leaves') {
           return http.Response(
-            jsonEncode({'success': true, 'data': []}),
+            jsonEncode({
+              'success': true,
+              'data': {
+                'leaves': hrLeaves,
+                'pagination': {'total': hrLeaves.length, 'page': 1, 'limit': 100, 'totalPages': 1},
+              },
+            }),
             200,
           );
+        }
+        if (path.endsWith('/approve')) {
+          final id = path.split('/')[path.split('/').length - 2];
+          for (final rec in hrLeaves) {
+            if (rec['_id'] == id) rec['status'] = 'APPROVED';
+          }
+          return http.Response(jsonEncode({'success': true, 'data': {}}), 200);
         }
         return http.Response(jsonEncode({'success': true, 'data': {}}), 200);
       });
@@ -1345,32 +1473,72 @@ void main() {
       provider.setCurrentUserForTesting(_createHrAdmin());
       provider.hasLoadedApiDashboard = true;
       provider.apiDashboardMetrics = {'totalEmployees': 5};
-      await provider.loadLeaveBalance();
+      await Future.wait([
+        provider.loadLeaveBalance(),
+        provider.loadSelfLeaveRequests(),
+      ]);
 
       await tester.pumpWidget(wrapDashboard(provider));
       await tester.pump();
 
-      expect(find.text('Team Leave Usage • 2026'), findsOneWidget);
+      expect(
+        find.text('My Leave Requests • ${provider.dashboardLeaveMonthLabel}'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Annual Leave Quota'), findsNothing);
+      expect(find.textContaining('Available', findRichText: true), findsNothing);
+      expect(find.textContaining('Employees', findRichText: true), findsNothing);
       expect(find.text('Sick Leave'), findsOneWidget);
       expect(find.text('Paid / Casual Leave'), findsOneWidget);
       expect(find.text('Medical Leave'), findsOneWidget);
       expect(find.text('Earned / Annual Leave'), findsOneWidget);
 
-      expect(find.textContaining('2 Employees', findRichText: true), findsNWidgets(2));
-      expect(find.text('Used: 3'), findsOneWidget);
-      expect(find.textContaining('1 Employee', findRichText: true), findsOneWidget);
+      // Sick Leave (active month): 2 Requests (1 Approved, 1 Pending 0.5d), Used: 1
+      expect(find.text('2 Requests', findRichText: true), findsOneWidget);
+      expect(find.text('1 Approved • 1 Pending (0.5d)'), findsOneWidget);
+      expect(find.text('Used: 1'), findsOneWidget);
+
+      // Medical Leave (active month): 1 Request (1 Approved), Used: 0.5
+      expect(find.text('1 Request', findRichText: true), findsOneWidget);
+      expect(find.text('1 Approved'), findsOneWidget);
+      expect(find.text('Used: 0.5'), findsOneWidget);
+
+      // Casual (other month excluded + EMP999 excluded) & Earned: 0 Requests, Used: 0
+      expect(find.text('0 Requests', findRichText: true), findsNWidgets(2));
+      expect(find.text('Used: 0'), findsNWidgets(2));
+      expect(find.text('No requests yet'), findsNWidgets(2));
+
+      // HR submits Earned Leave in active month via applyLeaveRequest -> tile updates dynamically
+      final submitted = await provider.applyLeaveRequest(
+        leaveType: 'Earned / Annual Leave',
+        fromDate: '$activeYear-$mm-01',
+        toDate: '$activeYear-$mm-02',
+        reason: 'Annual vacation',
+      );
+      expect(submitted, isTrue);
+      await tester.pump();
+
+      // Earned now has 1 Request (1 Pending (2d)) and only Casual remains 0 Requests
+      expect(find.text('0 Requests', findRichText: true), findsOneWidget);
+      expect(find.text('1 Request', findRichText: true), findsNWidgets(2));
+      expect(find.text('1 Pending (2d)'), findsOneWidget);
+
+      // Approving HR's pending half-day Sick request adds 0.5 -> Used: 1.5
+      await provider.approveLeave('hr_lv_3');
+      await tester.pump();
       expect(find.text('Used: 1.5'), findsOneWidget);
-      expect(find.text('Used: 2.5'), findsOneWidget);
-      expect(find.textContaining('0 Employees', findRichText: true), findsOneWidget);
-      expect(find.text('Used: 0'), findsOneWidget);
+      expect(find.text('2 Approved'), findsOneWidget);
 
-      // Simulate approving a Sick Leave request and verify dynamic refresh updates SICK count
-      await provider.approveLeave('lv_pending_1');
-      await tester.pump(const Duration(milliseconds: 100));
-
-      expect(find.textContaining('3 Employees', findRichText: true), findsOneWidget);
-      expect(find.text('Used: 4.5'), findsOneWidget);
-      expect(find.text('Used: 2.5'), findsOneWidget);
+      // Selecting the other month switches card to that month's leaves only (Casual Used: 2)
+      provider.setDashboardLeaveRequestMonth(DateTime(activeYear, otherMonth, 1));
+      await tester.pump();
+      expect(
+        find.text('My Leave Requests • ${provider.dashboardLeaveMonthLabel}'),
+        findsOneWidget,
+      );
+      expect(find.text('1 Request', findRichText: true), findsOneWidget);
+      expect(find.text('0 Requests', findRichText: true), findsNWidgets(3));
+      expect(find.text('Used: 2'), findsOneWidget);
     });
 
     testWidgets(
@@ -1438,7 +1606,7 @@ void main() {
     });
 
     testWidgets(
-        'HR Dashboard fallback org aggregation computes distinct employees & half-days across all 4 leave types from live leave records',
+        'HR Dashboard fallback scopes leave calculations strictly to the signed-in HR user across all 4 categories (excluding other employees)',
         (tester) async {
       tester.view.physicalSize = const Size(1400, 1000);
       tester.view.devicePixelRatio = 1.0;
@@ -1447,81 +1615,164 @@ void main() {
         ApiService.clearTokens();
       });
 
-      final currentYear =
-          DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30)).year;
+      final istNow =
+          DateTime.now().toUtc().add(const Duration(hours: 5, minutes: 30));
+      final currentYear = istNow.year;
+      final mm = istNow.month.toString().padLeft(2, '0');
+      final otherMm =
+          (istNow.month == 1 ? 2 : istNow.month - 1).toString().padLeft(2, '0');
       ApiService.setTokens(accessToken: 'test_jwt_hr_fallback', role: 'HR');
 
       final provider = HRProvider();
-      provider.setCurrentUserForTesting(_createHrAdmin());
+      provider.setCurrentUserForTesting(_createHrAdmin()); // employeeId EMP001
       provider.hasLoadedApiDashboard = true;
       provider.hasLoadedApiLeaves = true;
       provider.apiLeaveRecords = [
+        // Own HR leaves in active month -> INCLUDED
         LeaveRequest(
-          id: 'l_s1',
+          id: 'l_hr_s1',
           staffId: 'EMP001',
-          employeeName: 'Alice',
+          employeeName: 'Super Admin',
           leaveType: 'SICK',
-          fromDate: '$currentYear-01-10',
-          toDate: '$currentYear-01-10',
+          fromDate: '$currentYear-$mm-10',
+          toDate: '$currentYear-$mm-10',
           durationType: 'FULL_DAY',
           totalDays: 1,
-          reason: 'Cold',
+          reason: 'Flu',
           status: 'Approved',
         ),
         LeaveRequest(
-          id: 'l_m1',
-          staffId: 'EMP002',
-          employeeName: 'Bob',
+          id: 'l_hr_m1',
+          staffId: 'EMP001',
+          employeeName: 'Super Admin',
           leaveType: 'MEDICAL',
-          fromDate: '$currentYear-02-05',
-          toDate: '$currentYear-02-05',
+          fromDate: '$currentYear-$mm-05',
+          toDate: '$currentYear-$mm-05',
           durationType: 'HALF_DAY',
           totalDays: 0.5,
-          reason: 'Medical scan',
+          reason: 'Dental checkup',
           status: 'Approved',
         ),
         LeaveRequest(
-          id: 'l_e1',
-          staffId: 'EMP003',
-          employeeName: 'Carol',
+          id: 'l_hr_e1',
+          staffId: 'EMP001',
+          employeeName: 'Super Admin',
           leaveType: 'Earned Leave',
-          fromDate: '$currentYear-03-01',
-          toDate: '$currentYear-03-03',
+          fromDate: '$currentYear-$mm-01',
+          toDate: '$currentYear-$mm-03',
           durationType: 'FULL_DAY',
           totalDays: 3,
-          reason: 'Family trip',
+          reason: 'Family vacation',
+          status: 'Approved',
+        ),
+        // Same HR user in another month of the same year -> MUST BE EXCLUDED
+        LeaveRequest(
+          id: 'l_hr_other_m',
+          staffId: 'EMP001',
+          employeeName: 'Super Admin',
+          leaveType: 'CASUAL',
+          fromDate: '$currentYear-$otherMm-14',
+          toDate: '$currentYear-$otherMm-15',
+          durationType: 'FULL_DAY',
+          totalDays: 2,
+          reason: 'Another month casual leave',
+          status: 'Approved',
+        ),
+        // Other staff leaves in active month -> MUST BE EXCLUDED from HR's personal Leave Balance card
+        LeaveRequest(
+          id: 'l_other_c1',
+          staffId: 'EMP999',
+          employeeName: 'Other Staff',
+          leaveType: 'CASUAL',
+          fromDate: '$currentYear-$mm-01',
+          toDate: '$currentYear-$mm-04',
+          durationType: 'FULL_DAY',
+          totalDays: 4,
+          reason: 'Other employee leave',
           status: 'Approved',
         ),
         LeaveRequest(
-          id: 'l_e2_pending',
-          staffId: 'EMP004',
-          employeeName: 'Dave',
-          leaveType: 'ANNUAL',
-          fromDate: '$currentYear-03-10',
-          toDate: '$currentYear-03-10',
+          id: 'l_other_m2',
+          staffId: 'EMP998',
+          employeeName: 'Another Staff',
+          leaveType: 'MEDICAL',
+          fromDate: '$currentYear-$mm-10',
+          toDate: '$currentYear-$mm-12',
           durationType: 'FULL_DAY',
-          totalDays: 1,
-          reason: 'Pending only',
-          status: 'Pending',
+          totalDays: 3,
+          reason: 'Other employee medical leave',
+          status: 'Approved',
         ),
       ];
 
       await tester.pumpWidget(wrapDashboard(provider));
       await tester.pump();
 
-      expect(find.text('Team Leave Usage • $currentYear'), findsOneWidget);
+      expect(
+        find.text('My Leave Requests • ${provider.dashboardLeaveMonthLabel}'),
+        findsOneWidget,
+      );
+      expect(find.textContaining('Annual Leave Quota'), findsNothing);
+      expect(find.textContaining('Available', findRichText: true), findsNothing);
       expect(find.text('Sick Leave'), findsOneWidget);
       expect(find.text('Paid / Casual Leave'), findsOneWidget);
       expect(find.text('Medical Leave'), findsOneWidget);
       expect(find.text('Earned / Annual Leave'), findsOneWidget);
 
-      // 3 types each have 1 employee (SICK=1d, MEDICAL=0.5d, ANNUAL=3d; CASUAL=0 employees / 0 used; pending ignored)
-      expect(find.textContaining('1 Employee', findRichText: true), findsNWidgets(3));
-      expect(find.textContaining('0 Employees', findRichText: true), findsOneWidget);
+      // Only Super Admin (EMP001) active-month leaves count: Sick 1 req (1d), Casual 0 reqs (0d), Medical 1 req (0.5d), Earned 1 req (3d)
+      expect(find.text('1 Request', findRichText: true), findsNWidgets(3));
+      expect(find.text('0 Requests', findRichText: true), findsOneWidget);
       expect(find.text('Used: 1'), findsOneWidget);
+      expect(find.text('Used: 0'), findsOneWidget);
       expect(find.text('Used: 0.5'), findsOneWidget);
       expect(find.text('Used: 3'), findsOneWidget);
-      expect(find.text('Used: 0'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Month-wise Leave Balance splits multi-day leaves spanning month boundaries accurately',
+        (tester) async {
+      tester.view.physicalSize = const Size(1400, 1000);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() => tester.view.resetPhysicalSize());
+
+      final provider = HRProvider();
+      provider.setCurrentUserForTesting(_createHrAdmin());
+      provider.hasLoadedApiDashboard = true;
+      provider.hasLoadedApiLeaves = true;
+      // 4-day leave spanning Nov 29 – Dec 02, 2026: 2 days in Nov, 2 days in Dec
+      provider.apiLeaveRecords = [
+        LeaveRequest(
+          id: 'l_cross_month',
+          staffId: 'EMP001',
+          employeeName: 'Super Admin',
+          leaveType: 'CASUAL',
+          fromDate: '2026-11-29',
+          toDate: '2026-12-02',
+          durationType: 'FULL_DAY',
+          totalDays: 4,
+          reason: 'Cross-month travel',
+          status: 'Approved',
+        ),
+      ];
+
+      provider.setDashboardLeaveRequestMonth(DateTime(2026, 12, 1));
+      await tester.pumpWidget(wrapDashboard(provider));
+      await tester.pump();
+
+      expect(find.text('My Leave Requests • Dec 2026'), findsOneWidget);
+      expect(find.text('1 Request', findRichText: true), findsOneWidget);
+      expect(find.text('Used: 2'), findsOneWidget);
+
+      provider.setDashboardLeaveRequestMonth(DateTime(2026, 11, 1));
+      await tester.pump();
+      expect(find.text('My Leave Requests • Nov 2026'), findsOneWidget);
+      expect(find.text('Used: 2'), findsOneWidget);
+
+      provider.setDashboardLeaveRequestMonth(DateTime(2026, 10, 1));
+      await tester.pump();
+      expect(find.text('My Leave Requests • Oct 2026'), findsOneWidget);
+      expect(find.text('0 Requests', findRichText: true), findsNWidgets(4));
+      expect(find.text('Used: 0'), findsNWidgets(4));
     });
   });
 }

@@ -246,7 +246,7 @@ class _HRDashboardViewState extends State<HRDashboardView>
                 letterSpacing: -0.5,
               ),
             ),
-            const BirthdayCelebrationSection(),
+            const BirthdayCelebrationSection(isHRView: true),
             const SizedBox(height: 24),
 
             // 3x3 Statistics Cards Grid

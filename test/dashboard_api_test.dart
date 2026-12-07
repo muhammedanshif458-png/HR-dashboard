@@ -259,6 +259,43 @@ void main() {
       expect((result['today'] as List).isEmpty, true);
     });
 
+    test('falls back to /api/hr/birthdays when /api/birthdays/today returns 404',
+        () async {
+      final requestedPaths = <String>[];
+      ApiService.client = MockClient((request) async {
+        requestedPaths.add(request.url.path);
+        if (request.url.path == '/api/birthdays/today') {
+          return http.Response('{"success":false,"message":"Not found"}', 404);
+        }
+        return http.Response(
+          jsonEncode({
+            'success': true,
+            'data': {
+              'today': [
+                {
+                  'id': 'emp-fb-1',
+                  'employeeId': 'EMP009',
+                  'name': 'Fallback User',
+                  'department': 'Tech',
+                  'birthdayFormatted': 'Dec 7',
+                  'birthdayMonth': 12,
+                  'birthdayDay': 7,
+                }
+              ],
+            },
+          }),
+          200,
+        );
+      });
+      ApiService.setTokens(accessToken: 'test-access-token', role: 'HR');
+
+      final result = await ApiService.getCompanyBirthdays(isStaff: false);
+      expect(requestedPaths, ['/api/birthdays/today', '/api/hr/birthdays']);
+      final today = result['today'] as List<BirthdayItem>;
+      expect(today.length, 1);
+      expect(today.first.name, 'Fallback User');
+    });
+
     test('always uses the company-wide today endpoint', () async {
       ApiService.client = MockClient((request) async {
         expect(request.url.path, '/api/birthdays/today');
