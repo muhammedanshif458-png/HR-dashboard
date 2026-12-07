@@ -1340,5 +1340,50 @@ void main() {
       final results = await Future.wait([f1, f2]);
       expect(results, [true, true]);
     });
+
+    test(
+        'syncShiftAndDashboardSilent clears prior dashboardError ("—") and restores real KPI numbers when /api/hr/dashboard returns 200',
+        () async {
+      ApiService.setTokens(accessToken: 'sync_recover_token', role: 'HR');
+      ApiService.client = MockClient((request) async {
+        if (request.url.path == '/api/hr/dashboard') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': {
+                'totalEmployees': 9,
+                'activeEmployees': 8,
+                'todayPresent': 5,
+                'pendingLeaves': 1,
+                'inactiveStaff': 1,
+                'checkingCount': 4,
+                'checkedOutCount': 1,
+                'resignedLast30Days': 0,
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'success': true, 'data': {}}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final provider = HRProvider();
+      provider.hasLoadedApiDashboard = false;
+      provider.dashboardError = 'TimeoutException after 5s';
+      expect(provider.metricDisplayPlaceholder, '—');
+
+      await provider.syncShiftAndDashboardSilent(includeMetrics: true);
+
+      expect(provider.hasLoadedApiDashboard, isTrue);
+      expect(provider.dashboardError, isNull);
+      expect(provider.metricDisplayPlaceholder, isNull);
+      expect(provider.dashboardMetrics.totalStaff, 9);
+      expect(provider.dashboardMetrics.activeStaff, 8);
+    });
   });
 }

@@ -1955,13 +1955,16 @@ class HRProvider extends ChangeNotifier {
     bool syncSuccess = false;
 
     try {
-      // 1. Primary dashboard metrics (clears loading state immediately on arrival)
+      // 1. Primary dashboard metrics prioritized first so browser connection pools
+      // are never saturated and KPI cards render immediately after /api/hr/dashboard returns.
       final metricsTask = () async {
         try {
           final metricsRes = await ApiService.getDashboardMetrics()
-              .timeout(const Duration(seconds: 5));
-          if (metricsRes['data'] is Map<String, dynamic>) {
-            apiDashboardMetrics = metricsRes['data'] as Map<String, dynamic>;
+              .timeout(const Duration(seconds: 15));
+          final rawData = metricsRes['data'];
+          if (rawData is Map) {
+            final dataMap = Map<String, dynamic>.from(rawData);
+            apiDashboardMetrics = dataMap;
             _applyShiftResponse(apiDashboardMetrics);
             final rawDashBirthdays = apiDashboardMetrics?['todayBirthdays'];
             if (rawDashBirthdays is List) {
@@ -1984,6 +1987,7 @@ class HRProvider extends ChangeNotifier {
             if (dm['approvedLeaves'] is num) {
               companyApprovedLeavesCount = (dm['approvedLeaves'] as num).toInt();
             }
+            dashboardError = null;
             hasLoadedApiDashboard = true;
             syncSuccess = true;
           }
@@ -1997,6 +2001,8 @@ class HRProvider extends ChangeNotifier {
           notifyListeners();
         }
       }();
+
+      await metricsTask;
 
       // 2. Checked-out count
       final checkedOutTask = () async {
@@ -2092,9 +2098,8 @@ class HRProvider extends ChangeNotifier {
         } catch (_) {}
       }();
 
-      // Kick off leave metrics, lists, notifications, shift & balances concurrently
+      // Kick off secondary leave metrics, lists, notifications, shift & balances concurrently
       await Future.wait([
-        metricsTask,
         checkedOutTask,
         employeesTask,
         attendanceTask,
@@ -5417,10 +5422,22 @@ class HRProvider extends ChangeNotifier {
       if (includeMetrics && !ApiService.isStaffRole) {
         try {
           final metricsRes = await ApiService.getDashboardMetrics()
-              .timeout(const Duration(seconds: 4));
-          if (metricsRes['data'] is Map<String, dynamic>) {
-            apiDashboardMetrics = metricsRes['data'] as Map<String, dynamic>;
+              .timeout(const Duration(seconds: 10));
+          final rawData = metricsRes['data'];
+          if (rawData is Map) {
+            apiDashboardMetrics = Map<String, dynamic>.from(rawData);
             _applyShiftResponse(apiDashboardMetrics);
+            hasLoadedApiDashboard = true;
+            dashboardError = null;
+            isDashboardLoading = false;
+            final dm = apiDashboardMetrics!;
+            if (dm['pendingLeaves'] is num) {
+              companyPendingLeavesCount = (dm['pendingLeaves'] as num).toInt();
+              _hasLoadedLeaveMetrics = true;
+            }
+            if (dm['approvedLeaves'] is num) {
+              companyApprovedLeavesCount = (dm['approvedLeaves'] as num).toInt();
+            }
             final rawDashBirthdays = apiDashboardMetrics?['todayBirthdays'];
             if (rawDashBirthdays is List) {
               todayBirthdays = rawDashBirthdays

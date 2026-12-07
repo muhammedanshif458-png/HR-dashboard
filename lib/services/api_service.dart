@@ -616,7 +616,7 @@ class ApiService {
           uri,
           headers: _headers(),
         )
-        .timeout(const Duration(seconds: 5));
+        .timeout(const Duration(seconds: 15));
     final dynamic decoded;
     try {
       decoded = jsonDecode(response.body);
@@ -627,12 +627,27 @@ class ApiService {
       throw const FormatException('Unexpected dashboard response envelope.');
     }
     if (response.statusCode >= 200 && response.statusCode < 300) {
-      if (decoded['success'] != true ||
-          decoded['data'] is! Map<String, dynamic>) {
+      if (decoded['success'] == false) {
         throw Exception(decoded['message']?.toString() ??
             'Failed to fetch dashboard metrics');
       }
-      return decoded;
+      if (decoded['data'] is Map) {
+        final normalizedData = Map<String, dynamic>.from(decoded['data'] as Map);
+        return {
+          ...decoded,
+          'success': decoded['success'] ?? true,
+          'data': normalizedData,
+        };
+      }
+      if (decoded.containsKey('totalEmployees') ||
+          decoded.containsKey('totalStaff')) {
+        return {
+          'success': true,
+          'data': decoded,
+        };
+      }
+      throw Exception(decoded['message']?.toString() ??
+          'Failed to fetch dashboard metrics');
     }
     throw Exception(decoded['message']?.toString() ??
         'Failed to fetch dashboard metrics (HTTP ${response.statusCode})');
@@ -983,12 +998,18 @@ class ApiService {
         : baseUri.replace(queryParameters: queryParams);
 
     try {
-      final response = await client.get(uri, headers: _headers());
+      final response = await client
+          .get(uri, headers: _headers())
+          .timeout(const Duration(seconds: 5));
       if (response.statusCode == 200) {
         final json = jsonDecode(response.body);
-        final List data = json['data'] is List ? json['data'] : [];
+        final List data = json is Map && json['data'] is List
+            ? json['data'] as List
+            : const [];
         return data
-            .map((e) => AttendanceRequestItem.fromJson(e as Map<String, dynamic>))
+            .whereType<Map>()
+            .map((e) =>
+                AttendanceRequestItem.fromJson(Map<String, dynamic>.from(e)))
             .toList();
       }
     } catch (_) {}

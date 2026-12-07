@@ -401,5 +401,23 @@ void main() {
       expect(provider.upcomingBirthdays.isEmpty, true);
       expect(provider.todayBirthdays.any((b) => b.name == 'Anita Rao'), false);
     });
+
+    test(
+        'ApiService.getAttendanceRequests handles 404 Not Found gracefully and returns empty list',
+        () async {
+      ApiService.client = MockClient((request) async {
+        expect(request.url.path, '/api/hr/attendance/requests');
+        expect(request.url.queryParameters['status'], 'PENDING');
+        return http.Response(
+          jsonEncode({'success': false, 'message': 'Employee not found'}),
+          404,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+      ApiService.setTokens(accessToken: 'test-access-token', role: 'HR');
+
+      final result = await ApiService.getAttendanceRequests(status: 'PENDING');
+      expect(result, isEmpty);
+    });
   });
 }
