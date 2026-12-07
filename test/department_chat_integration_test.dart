@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:provider/provider.dart';
 
+import 'package:ly_hr_dashboard_flutter/app.dart';
 import 'package:ly_hr_dashboard_flutter/models/hr_models.dart';
 import 'package:ly_hr_dashboard_flutter/models/staff.dart';
 import 'package:ly_hr_dashboard_flutter/models/department.dart';
@@ -842,6 +843,181 @@ void main() {
 
       // Verify the new message appears in the conversation stream
       expect(find.text('Realtime socket push from StaffHub'), findsOneWidget);
+    });
+
+    testWidgets(
+        'Opening Chat (14) resets unread count to Open Chat on return and stays read across refreshes',
+        (WidgetTester tester) async {
+      tester.view.physicalSize = const Size(1400, 1050);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(() {
+        tester.view.resetPhysicalSize();
+        tester.view.resetDevicePixelRatio();
+        ApiService.clearTokens();
+      });
+
+      ApiService.setToken('test-jwt-token');
+      ApiService.setUserRole('ADMIN');
+
+      final baseTime = DateTime.utc(2026, 12, 7, 10, 0, 0);
+      final serverMessagesJson = List.generate(14, (i) {
+        final ts = baseTime.add(Duration(minutes: i)).toIso8601String();
+        return {
+          '_id': 'msg_unread_$i',
+          'id': 'msg_unread_$i',
+          'departmentKey': 'tech',
+          'senderId': 'staff_1',
+          'senderName': 'Ravi Sharma',
+          'senderRole': 'STAFF',
+          'text': 'Update message $i',
+          'timestamp': ts,
+          'isRead': false,
+        };
+      });
+
+      ApiService.client = MockClient((request) async {
+        if (request.url.path == '/api/hr/departments') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': [
+                {
+                  'deptKey': 'tech',
+                  'title': 'Tech & Engineering',
+                  'subtitle': 'Frontend & Backend',
+                  'staffCount': 5,
+                  'activeCount': 4,
+                  'leadName': 'Anita Rao',
+                  'icon': 'computer',
+                  'color': '#2563EB',
+                },
+              ],
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        if (request.url.path == '/api/hr/departments/tech/messages') {
+          return http.Response(
+            jsonEncode({
+              'success': true,
+              'data': serverMessagesJson,
+              'pagination': {
+                'page': 1,
+                'limit': 50,
+                'total': 14,
+                'totalPages': 1,
+                'hasMore': false,
+              },
+            }),
+            200,
+            headers: {'content-type': 'application/json'},
+          );
+        }
+        return http.Response(
+          jsonEncode({'success': true, 'data': []}),
+          200,
+          headers: {'content-type': 'application/json'},
+        );
+      });
+
+      final provider = HRProvider();
+      provider.setCurrentUserForTesting(Staff(
+        id: 'admin_1',
+        name: 'Super Admin',
+        email: 'admin@ly.com',
+        phoneNumber: '+919876543210',
+        role: 'Super Admin',
+        department: 'Management',
+        joinDate: '2024-01-01',
+        status: 'Active',
+        onLeaveToday: false,
+      ));
+      provider.departments = const [
+        Department(
+          deptKey: 'tech',
+          title: 'Tech & Engineering',
+          subtitle: 'Frontend & Backend',
+          staffCount: 5,
+          activeCount: 4,
+          leadName: 'Anita Rao',
+          iconName: 'computer',
+          colorHex: '#2563EB',
+        ),
+      ];
+      provider.departmentChatThreads = [
+        DepartmentChatThread(
+          departmentKey: 'tech',
+          departmentName: 'Tech & Engineering',
+          messages: serverMessagesJson
+              .map((j) => ChatMessage.fromJson(j))
+              .toList(),
+        ),
+      ];
+      provider.setScreen('departments');
+
+      await tester.pumpWidget(
+        ChangeNotifierProvider<HRProvider>.value(
+          value: provider,
+          child: const HRApp(),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(find.text('Chat (14)'), findsOneWidget);
+      expect(find.text('Open Chat'), findsNothing);
+      expect(provider.getDepartmentUnreadCount('tech'), 14);
+
+      // Open Tech department chat
+      await tester.tap(find.text('Chat (14)'));
+      await tester.pumpAndSettle();
+
+      expect(provider.currentScreen, 'dept-chat');
+      expect(provider.getDepartmentUnreadCount('tech'), 0);
+
+      // New socket message while actively viewing remains read
+      provider.addOrReconcileDepartmentMessage(
+        'tech',
+        ChatMessage(
+          id: 'msg_in_view',
+          departmentKey: 'tech',
+          senderId: 'staff_1',
+          senderName: 'Ravi Sharma',
+          receiverId: 'dept_tech',
+          text: 'Message seen live',
+          timestamp: baseTime.add(const Duration(minutes: 20)),
+          isRead: false,
+        ),
+      );
+      await tester.pump();
+      expect(provider.getDepartmentUnreadCount('tech'), 0);
+
+      // Return to Department Groups
+      await tester.tap(find.byTooltip('Return to Departments'));
+      await tester.pumpAndSettle();
+
+      expect(provider.currentScreen, 'departments');
+      expect(provider.getDepartmentUnreadCount('tech'), 0);
+      expect(find.text('Open Chat'), findsOneWidget);
+      expect(find.text('Chat (14)'), findsNothing);
+
+      // A genuinely new message arriving while outside chat increments unread count to 1
+      provider.addOrReconcileDepartmentMessage(
+        'tech',
+        ChatMessage(
+          id: 'msg_new_after_leave',
+          departmentKey: 'tech',
+          senderId: 'staff_1',
+          senderName: 'Ravi Sharma',
+          receiverId: 'dept_tech',
+          text: 'New unread ping',
+          timestamp: baseTime.add(const Duration(minutes: 25)),
+          isRead: false,
+        ),
+      );
+      await tester.pump();
+      expect(provider.getDepartmentUnreadCount('tech'), 1);
+      expect(find.text('Chat (1)'), findsOneWidget);
     });
   });
 }

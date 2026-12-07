@@ -4326,8 +4326,15 @@ class HRProvider extends ChangeNotifier {
 
   int getDepartmentUnreadCount(String deptKey) {
     final thread = getDepartmentThread(deptKey);
-    final myId = currentUser?.id;
-    return thread?.unreadCountForUser(myId) ?? 0;
+    if (thread == null) return 0;
+    final myProfileId = currentUser?.id ?? '';
+    final myChatUserId = departmentChatUserId;
+    return thread.messages.where((m) {
+      if (m.isRead) return false;
+      if (myProfileId.isNotEmpty && m.senderId == myProfileId) return false;
+      if (myChatUserId.isNotEmpty && m.senderId == myChatUserId) return false;
+      return true;
+    }).length;
   }
 
   /// Initialize real-time Socket.IO connection and join the department room.
@@ -4380,12 +4387,74 @@ class HRProvider extends ChangeNotifier {
     _socketDelCleanup = null;
     _socketReconnectCleanup = null;
     _socketConnCleanup = null;
+    activeDepartmentChatKey = null;
     ChatSocketService().leaveDepartment();
+  }
+
+  final Map<String, Map<String, Set<String>>> _departmentReadMessageIds = {};
+  final Map<String, Map<String, DateTime>> _departmentReadWatermarks = {};
+
+  bool _isActivelyViewingDepartmentChat(String canonicalKey) {
+    return _currentScreen == 'dept-chat' &&
+        DepartmentHelper.normalize(activeDepartmentChatKey ?? '') ==
+            canonicalKey;
+  }
+
+  void _recordDepartmentMessagesRead(
+      String canonicalKey, Iterable<ChatMessage> messages) {
+    final uid = _currentUserIdKey;
+    final idMap = _departmentReadMessageIds.putIfAbsent(uid, () => {});
+    final readIds = idMap.putIfAbsent(canonicalKey, () => <String>{});
+    final wmMap = _departmentReadWatermarks.putIfAbsent(uid, () => {});
+    var latest = wmMap[canonicalKey];
+    for (final m in messages) {
+      if (m.id.isNotEmpty) readIds.add(m.id);
+      if (latest == null || m.timestamp.isAfter(latest)) {
+        latest = m.timestamp;
+      }
+    }
+    if (latest != null) {
+      wmMap[canonicalKey] = latest;
+    }
+  }
+
+  List<ChatMessage> _applyDepartmentReadState(
+      String canonicalKey, List<ChatMessage> messages) {
+    final uid = _currentUserIdKey;
+    final readIds = _departmentReadMessageIds[uid]?[canonicalKey];
+    final watermark = _departmentReadWatermarks[uid]?[canonicalKey];
+    final activelyViewing = _isActivelyViewingDepartmentChat(canonicalKey);
+    if (activelyViewing) {
+      _recordDepartmentMessagesRead(canonicalKey, messages);
+      return messages
+          .map((m) => m.isRead ? m : m.copyWith(isRead: true))
+          .toList();
+    }
+    if ((readIds == null || readIds.isEmpty) && watermark == null) {
+      return messages;
+    }
+    return messages.map((m) {
+      if (m.isRead) return m;
+      final inReadIds = readIds != null && m.id.isNotEmpty && readIds.contains(m.id);
+      final atOrBeforeWatermark =
+          watermark != null && !m.timestamp.isAfter(watermark);
+      if (inReadIds || atOrBeforeWatermark) {
+        return m.copyWith(isRead: true);
+      }
+      return m;
+    }).toList();
   }
 
   /// Reconcile an incoming socket or newly sent message into the appropriate department thread.
   void addOrReconcileDepartmentMessage(String deptKey, ChatMessage newMsg) {
     final canonicalKey = DepartmentHelper.normalize(deptKey);
+    final effectiveMsg = _isActivelyViewingDepartmentChat(canonicalKey) &&
+            !newMsg.isRead
+        ? newMsg.copyWith(isRead: true)
+        : newMsg;
+    if (_isActivelyViewingDepartmentChat(canonicalKey)) {
+      _recordDepartmentMessagesRead(canonicalKey, [effectiveMsg]);
+    }
     final idx = departmentChatThreads.indexWhere(
       (d) => DepartmentHelper.normalize(d.departmentKey) == canonicalKey,
     );
@@ -4394,18 +4463,18 @@ class HRProvider extends ChangeNotifier {
       final thread = departmentChatThreads[idx];
       final existingIndex = thread.messages.indexWhere(
         (m) =>
-            m.id == newMsg.id ||
-            (newMsg.clientMessageId != null &&
-                newMsg.clientMessageId!.isNotEmpty &&
-                m.clientMessageId == newMsg.clientMessageId),
+            m.id == effectiveMsg.id ||
+            (effectiveMsg.clientMessageId != null &&
+                effectiveMsg.clientMessageId!.isNotEmpty &&
+                m.clientMessageId == effectiveMsg.clientMessageId),
       );
 
       List<ChatMessage> updatedMessages;
       if (existingIndex != -1) {
         updatedMessages = List<ChatMessage>.from(thread.messages);
-        updatedMessages[existingIndex] = newMsg;
+        updatedMessages[existingIndex] = effectiveMsg;
       } else {
-        updatedMessages = [...thread.messages, newMsg];
+        updatedMessages = [...thread.messages, effectiveMsg];
         updatedMessages.sort((a, b) => a.timestamp.compareTo(b.timestamp));
       }
 
@@ -4430,7 +4499,7 @@ class HRProvider extends ChangeNotifier {
                 s.department.toLowerCase().contains(canonicalKey.toLowerCase()))
             .map((s) => s.id)
             .toList(),
-        messages: [newMsg],
+        messages: [effectiveMsg],
       );
       departmentChatThreads = [...departmentChatThreads, newThread];
     }
@@ -4531,6 +4600,7 @@ class HRProvider extends ChangeNotifier {
           mergedMessages = result.messages;
         }
         mergedMessages.sort((a, b) => a.timestamp.compareTo(b.timestamp));
+        mergedMessages = _applyDepartmentReadState(canonicalKey, mergedMessages);
 
         final updated = thread.copyWith(messages: mergedMessages);
         departmentChatThreads = [
@@ -4555,7 +4625,7 @@ class HRProvider extends ChangeNotifier {
                   .contains(canonicalKey.toLowerCase()))
               .map((s) => s.id)
               .toList(),
-          messages: result.messages,
+          messages: _applyDepartmentReadState(canonicalKey, result.messages),
         );
         departmentChatThreads = [...departmentChatThreads, newThread];
       }
@@ -4703,14 +4773,15 @@ class HRProvider extends ChangeNotifier {
   }
 
   void markDepartmentChatAsRead(String deptKey) {
+    final canonicalKey = DepartmentHelper.normalize(deptKey);
     final idx = departmentChatThreads.indexWhere(
-      (d) => d.departmentKey.toLowerCase() == deptKey.toLowerCase(),
+      (d) => DepartmentHelper.normalize(d.departmentKey) == canonicalKey,
     );
     if (idx == -1) return;
     final thread = departmentChatThreads[idx];
-    final myId = departmentChatUserId;
+    _recordDepartmentMessagesRead(canonicalKey, thread.messages);
     final updatedMessages = thread.messages
-        .map((m) => m.senderId != myId ? m.copyWith(isRead: true) : m)
+        .map((m) => m.isRead ? m : m.copyWith(isRead: true))
         .toList();
     final updated = thread.copyWith(messages: updatedMessages);
     departmentChatThreads = [
@@ -4913,9 +4984,8 @@ class HRProvider extends ChangeNotifier {
   }
 
   int get totalUnreadMessages {
-    final myId = currentUser?.id;
     return departmentChatThreads.fold(
-        0, (sum, d) => sum + d.unreadCountForUser(myId));
+        0, (sum, d) => sum + getDepartmentUnreadCount(d.departmentKey));
   }
 
   // --- Filter Updaters ---
@@ -6427,7 +6497,10 @@ class HRProvider extends ChangeNotifier {
             if (thread.messages.isEmpty && result.messages.isNotEmpty) {
               departmentChatThreads = [
                 ...departmentChatThreads.sublist(0, idx),
-                thread.copyWith(messages: result.messages),
+                thread.copyWith(
+                  messages:
+                      _applyDepartmentReadState(canonicalKey, result.messages),
+                ),
                 ...departmentChatThreads.sublist(idx + 1),
               ];
             }

@@ -170,6 +170,7 @@ class _DepartmentChatViewState extends State<DepartmentChatView> {
       provider.initDepartmentChatSocket(widget.departmentKey);
       await provider.loadDepartmentMessages(widget.departmentKey);
       if (mounted) {
+        provider.markDepartmentChatAsRead(widget.departmentKey);
         _scrollToBottom();
       }
     });
