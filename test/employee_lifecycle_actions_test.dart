@@ -551,4 +551,109 @@ void main() {
       expect(find.text('Deactivate Employee'), findsNothing);
     });
   });
+
+  group('Soft Deletion Contract & Assignment Exclusion', () {
+    test('Staff.fromJson parses isDeleted, deletedAt, isDeactivated, and isActiveForAssignment', () {
+      final activeStaff = Staff.fromJson({
+        '_id': '65f000000000000000000001',
+        'employeeId': 'EMP01',
+        'firstName': 'Active',
+        'lastName': 'User',
+        'email': 'active@ly.com',
+        'department': 'Tech',
+        'status': 'ACTIVE',
+        'isDeleted': false,
+        'isDeactivated': false,
+      });
+      expect(activeStaff.isDeleted, isFalse);
+      expect(activeStaff.isDeactivated, isFalse);
+      expect(activeStaff.deletedAt, isNull);
+      expect(activeStaff.isActiveForAssignment, isTrue);
+
+      final deletedStaff = Staff.fromJson({
+        '_id': '65f000000000000000000002',
+        'employeeId': 'EMP02',
+        'firstName': 'Deleted',
+        'lastName': 'User',
+        'email': 'deleted@ly.com',
+        'department': 'Tech',
+        'status': 'INACTIVE',
+        'isDeleted': true,
+        'deletedAt': '2026-12-08T05:00:00.000Z',
+        'isDeactivated': true,
+      });
+      expect(deletedStaff.isDeleted, isTrue);
+      expect(deletedStaff.isDeactivated, isTrue);
+      expect(deletedStaff.deletedAt, '2026-12-08T05:00:00.000Z');
+      expect(deletedStaff.isActiveForAssignment, isFalse);
+    });
+
+    test('deleteEmployee calls DELETE /api/hr/employees/:id, prevents duplicates, and handles errors', () async {
+      int deleteCalls = 0;
+      String? deletedIdPath;
+      int directoryCalls = 0;
+      int dashboardCalls = 0;
+
+      ApiService.setToken('hr-token');
+      ApiService.client = MockClient((request) async {
+        if (request.method == 'DELETE' && request.url.path.startsWith('/api/hr/employees/')) {
+          deleteCalls++;
+          deletedIdPath = request.url.path;
+          return http.Response(
+            jsonEncode({'success': true, 'message': 'Employee deleted'}),
+            200,
+          );
+        }
+        if (request.method == 'GET' && request.url.path == '/api/hr/employees') {
+          directoryCalls++;
+          return http.Response(
+            jsonEncode(envelope([
+              staffJson(id: 'emp_mongo_2', employeeId: 'EMP2', name: 'Remaining Staff', status: 'ACTIVE'),
+            ])),
+            200,
+          );
+        }
+        if (request.method == 'GET' && request.url.path == '/api/hr/dashboard') {
+          dashboardCalls++;
+          return http.Response(
+            jsonEncode({'success': true, 'data': {'totalEmployees': 1, 'activeStaff': 1}}),
+            200,
+          );
+        }
+        return http.Response('{}', 200);
+      });
+
+      final provider = HRProvider();
+      provider.employeeDirectory = [
+        Staff.fromJson(staffJson(id: 'emp_mongo_1', employeeId: 'EMP1', name: 'To Delete', status: 'ACTIVE')),
+        Staff.fromJson(staffJson(id: 'emp_mongo_2', employeeId: 'EMP2', name: 'Remaining Staff', status: 'ACTIVE')),
+      ];
+      provider.employeeTotal = 2;
+
+      // Concurrent duplicate calls should only fire one DELETE
+      final results = await Future.wait([
+        provider.deleteEmployee('emp_mongo_1'),
+        provider.deleteEmployee('emp_mongo_1'),
+      ]);
+
+      expect(deleteCalls, 1);
+      expect(deletedIdPath, '/api/hr/employees/emp_mongo_1');
+      expect(results, [true, false]);
+      expect(directoryCalls, 1);
+      expect(dashboardCalls, 1);
+      expect(provider.employeeDirectory.map((e) => e.id).toList(), ['emp_mongo_2']);
+
+      // Error handling: backend 403/500 must not show false success
+      ApiService.client = MockClient((request) async {
+        return http.Response(
+          jsonEncode({'success': false, 'message': 'Permission denied'}),
+          403,
+        );
+      });
+      final failResult = await provider.deleteEmployee('emp_mongo_2');
+      expect(failResult, isFalse);
+      expect(provider.apiStaffError, contains('Permission denied'));
+      expect(provider.employeeDirectory.map((e) => e.id).toList(), ['emp_mongo_2']);
+    });
+  });
 }

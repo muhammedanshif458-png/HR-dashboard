@@ -935,8 +935,30 @@ class ApiService {
   }
 
   static Future<bool> deleteEmployee(String id) async {
-    final response = await client.delete(_employeeUri(id), headers: _headers());
-    if (response.statusCode == 200 || response.statusCode == 204) return true;
+    final cleanId = id.trim();
+    if (cleanId.isEmpty) {
+      throw Exception('Employee ID is required for deletion');
+    }
+    final response =
+        await client.delete(_employeeUri(cleanId), headers: _headers());
+    if (response.statusCode == 204) return true;
+    if (response.statusCode == 200) {
+      if (response.body.trim().isNotEmpty) {
+        try {
+          final decoded = jsonDecode(response.body);
+          if (decoded is Map && decoded['success'] == false) {
+            throw Exception(decoded['message']?.toString() ??
+                'Failed to delete employee');
+          }
+        } catch (e) {
+          if (e is Exception &&
+              e.toString().contains('Failed to delete employee')) {
+            rethrow;
+          }
+        }
+      }
+      return true;
+    }
     throw Exception(_employeeError(response, 'Failed to delete employee'));
   }
 

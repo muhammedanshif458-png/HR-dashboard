@@ -2909,20 +2909,33 @@ class HRProvider extends ChangeNotifier {
     }
   }
 
-  /// Deletes an employee record via backend (`DELETE /api/hr/employees/:id`).
+  final Set<String> _deletingEmployeeIds = {};
+  bool isDeletingEmployee(String id) => _deletingEmployeeIds.contains(id.trim());
+
+  /// Soft-deletes an employee record via backend (`DELETE /api/hr/employees/:id`).
   Future<bool> deleteEmployee(String id) async {
-    if (isApiStaffLoading) return false;
+    final cleanId = id.trim();
+    if (cleanId.isEmpty ||
+        isApiStaffLoading ||
+        _deletingEmployeeIds.contains(cleanId)) {
+      return false;
+    }
+    _deletingEmployeeIds.add(cleanId);
     isApiStaffLoading = true;
     apiStaffError = '';
     notifyListeners();
 
     try {
-      await ApiService.deleteEmployee(id);
-      employeeDirectory.removeWhere((s) => s.id == id);
-      staffList.removeWhere((s) => s.id == id);
+      await ApiService.deleteEmployee(cleanId);
+      employeeDirectory.removeWhere((s) => s.id == cleanId);
+      staffList.removeWhere((s) => s.id == cleanId);
+      _allEmployeesSnapshot.removeWhere((s) => s.id == cleanId);
       employeeTotal = (employeeTotal - 1).clamp(0, 9999999);
       await loadEmployeeDirectory();
-      if (selectedStaffId == id) {
+      if (ApiService.hasToken) {
+        unawaited(fetchDashboardData());
+      }
+      if (selectedStaffId == cleanId) {
         selectedStaffId = null;
       }
       return true;
@@ -2930,6 +2943,7 @@ class HRProvider extends ChangeNotifier {
       apiStaffError = _cleanEmployeeError(e);
       return false;
     } finally {
+      _deletingEmployeeIds.remove(cleanId);
       isApiStaffLoading = false;
       notifyListeners();
     }

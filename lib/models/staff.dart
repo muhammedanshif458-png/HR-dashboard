@@ -17,6 +17,9 @@ class Staff {
   final int paidLeaveAllowance;
   final List<SalaryHistoryItem> salaryHistory;
   final String dateOfBirth;
+  final bool isDeleted;
+  final String? deletedAt;
+  final bool isDeactivated;
 
   Staff({
     required this.id,
@@ -37,7 +40,14 @@ class Staff {
     this.paidLeaveAllowance = 1,
     this.salaryHistory = const [],
     this.dateOfBirth = '',
+    this.isDeleted = false,
+    this.deletedAt,
+    this.isDeactivated = false,
   });
+
+  /// Whether this employee is active and eligible for new assignments/workflows.
+  bool get isActiveForAssignment =>
+      !isDeleted && !isDeactivated && status.toLowerCase() == 'active';
 
   factory Staff.fromJson(Map<String, dynamic> json) {
     final role = (json['role'] ??
@@ -115,6 +125,10 @@ class Staff {
           int.tryParse(json['paidLeaveAllowance']?.toString() ?? '') ?? 1,
       salaryHistory: history,
       dateOfBirth: _normalizeDobForModel(json['dateOfBirth'] ?? json['dob']),
+      isDeleted: json['isDeleted'] == true,
+      deletedAt: json['deletedAt']?.toString(),
+      isDeactivated: json['isDeactivated'] == true ||
+          (json['status'] ?? '').toString().toLowerCase() == 'inactive',
     );
   }
 
@@ -210,6 +224,9 @@ class Staff {
       'paidLeaveAllowance': paidLeaveAllowance,
       'salaryHistory': salaryHistory.map((h) => h.toJson()).toList(),
       'dateOfBirth': dateOfBirth,
+      'isDeleted': isDeleted,
+      if (deletedAt != null) 'deletedAt': deletedAt,
+      'isDeactivated': isDeactivated,
     };
   }
 
@@ -254,6 +271,9 @@ class Staff {
     int? paidLeaveAllowance,
     List<SalaryHistoryItem>? salaryHistory,
     String? dateOfBirth,
+    bool? isDeleted,
+    String? deletedAt,
+    bool? isDeactivated,
   }) {
     return Staff(
       id: id ?? this.id,
@@ -274,6 +294,9 @@ class Staff {
       paidLeaveAllowance: paidLeaveAllowance ?? this.paidLeaveAllowance,
       salaryHistory: salaryHistory ?? this.salaryHistory,
       dateOfBirth: dateOfBirth ?? this.dateOfBirth,
+      isDeleted: isDeleted ?? this.isDeleted,
+      deletedAt: deletedAt ?? this.deletedAt,
+      isDeactivated: isDeactivated ?? this.isDeactivated,
     );
   }
 }
