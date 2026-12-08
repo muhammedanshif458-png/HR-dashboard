@@ -160,7 +160,7 @@ void main() {
     expect(find.text('Total Attendance Records'), findsOneWidget);
     expect(find.text('Nov 01, 2026 – Nov 19, 2026'), findsOneWidget);
     expect(find.text('62 Total Records Logged'), findsOneWidget);
-    expect(find.text('100% Processed Rate'), findsOneWidget);
+    expect(find.text('93% Processed Rate'), findsOneWidget);
     expect(find.text('Export Report'), findsOneWidget);
 
     // Capture visual snapshot

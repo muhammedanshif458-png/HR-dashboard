@@ -932,14 +932,13 @@ class _ReportsViewState extends State<ReportsView> {
 
   Widget _buildOverview(
       HRProvider provider, AttendanceReportData a, LeaveReportData l) {
-    final totalAttendanceRecords = a.totalAttendanceRecords ??
-        (a.presentRecords ?? 62);
+    final totalAttendanceRecords =
+        a.totalAttendanceRecords ?? (a.presentRecords ?? 0);
 
-    final totalLeaves = l.totalLeaveApplications ?? 14;
-    final approvedLeaves = l.approvedRequests ?? 9;
-    final rejectedLeaves = l.rejectedRequests ?? 4;
-    final pendingLeaves = l.pendingRequests ?? 1;
-    final processedCount = approvedLeaves + rejectedLeaves + (totalLeaves == 14 ? pendingLeaves : 0);
+    final totalLeaves = l.totalLeaveApplications ?? 0;
+    final approvedLeaves = l.approvedRequests ?? 0;
+    final rejectedLeaves = l.rejectedRequests ?? 0;
+    final processedCount = approvedLeaves + rejectedLeaves;
     final processedRate = totalLeaves > 0
         ? ((processedCount / totalLeaves) * 100).clamp(0, 100).round()
         : 100;
