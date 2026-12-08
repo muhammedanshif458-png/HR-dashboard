@@ -957,7 +957,7 @@ class _ReportsViewState extends State<ReportsView> {
       rows: [
         _analyticsMetricRow(
           label: 'Total Attendance Records',
-          value: '${a.totalAttendanceRecords ?? 62}',
+          value: '${a.totalAttendanceRecords ?? 0}',
           badgeBg: const Color(0xFFEFF6FF),
           badgeTextColor: const Color(0xFF2563EB),
           onTap: () =>
@@ -965,7 +965,7 @@ class _ReportsViewState extends State<ReportsView> {
         ),
         _analyticsMetricRow(
           label: 'Total Present',
-          value: '${a.presentRecords ?? 62}',
+          value: '${a.presentRecords ?? 0}',
           badgeBg: const Color(0xFFDCFCE7),
           badgeTextColor: const Color(0xFF16A34A),
           onTap: () => _open(_DrillKind.attendance, 'Total Present',
@@ -981,7 +981,7 @@ class _ReportsViewState extends State<ReportsView> {
         ),
         _analyticsMetricRow(
           label: 'Half Day',
-          value: '${_summaryStatusCount(a, 'HALF_DAY') ?? 15}',
+          value: '${_summaryStatusCount(a, 'HALF_DAY') ?? 0}',
           badgeBg: const Color(0xFFFEF3C7),
           badgeTextColor: const Color(0xFFD97706),
           onTap: () => _open(_DrillKind.attendance, 'Half Day',
@@ -1034,14 +1034,14 @@ class _ReportsViewState extends State<ReportsView> {
       rows: [
         _analyticsMetricRow(
           label: 'Total Leave Requests',
-          value: '${l.totalLeaveApplications ?? 14}',
+          value: '${l.totalLeaveApplications ?? 0}',
           badgeBg: const Color(0xFFEFF6FF),
           badgeTextColor: const Color(0xFF2563EB),
           onTap: () => _open(_DrillKind.leave, 'Total Leave Requests'),
         ),
         _analyticsMetricRow(
           label: 'Approved Leave Requests',
-          value: '${l.approvedRequests ?? 9}',
+          value: '${l.approvedRequests ?? 0}',
           badgeBg: const Color(0xFFDCFCE7),
           badgeTextColor: const Color(0xFF16A34A),
           onTap: () =>
@@ -1051,7 +1051,7 @@ class _ReportsViewState extends State<ReportsView> {
         ),
         _analyticsMetricRow(
           label: 'Pending Approvals',
-          value: '${l.pendingRequests ?? 1}',
+          value: '${l.pendingRequests ?? 0}',
           badgeBg: const Color(0xFFFEF3C7),
           badgeTextColor: const Color(0xFFD97706),
           onTap: () => _open(_DrillKind.leave, 'Pending', status: 'PENDING'),
@@ -1060,7 +1060,7 @@ class _ReportsViewState extends State<ReportsView> {
         ),
         _analyticsMetricRow(
           label: 'Rejected Requests',
-          value: '${l.rejectedRequests ?? 4}',
+          value: '${l.rejectedRequests ?? 0}',
           badgeBg: const Color(0xFFFEE2E2),
           badgeTextColor: const Color(0xFFDC2626),
           onTap: () =>
@@ -1070,7 +1070,7 @@ class _ReportsViewState extends State<ReportsView> {
         ),
         _analyticsMetricRow(
           label: 'Medical / Sick Leaves',
-          value: '${l.sickMedicalLeaves ?? 9}',
+          value: '${l.sickMedicalLeaves ?? 0}',
           badgeBg: const Color(0xFFF3E8FF),
           badgeTextColor: const Color(0xFF9333EA),
           onTap: () => _open(_DrillKind.leave, 'Sick / Medical Leaves',
@@ -1083,7 +1083,7 @@ class _ReportsViewState extends State<ReportsView> {
         ),
         _analyticsMetricRow(
           label: 'Casual Leaves',
-          value: '${l.casualLeaves ?? 5}',
+          value: '${l.casualLeaves ?? 0}',
           badgeBg: const Color(0xFFEFF6FF),
           badgeTextColor: const Color(0xFF2563EB),
           onTap: () =>
