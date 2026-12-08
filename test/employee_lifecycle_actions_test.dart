@@ -640,6 +640,7 @@ void main() {
       expect(deletedIdPath, '/api/hr/employees/emp_mongo_1');
       expect(results, [true, false]);
       expect(directoryCalls, 1);
+      await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(dashboardCalls, 1);
       expect(provider.employeeDirectory.map((e) => e.id).toList(), ['emp_mongo_2']);
 

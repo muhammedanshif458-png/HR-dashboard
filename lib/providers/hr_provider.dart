@@ -2930,6 +2930,9 @@ class HRProvider extends ChangeNotifier {
       employeeDirectory.removeWhere((s) => s.id == cleanId);
       staffList.removeWhere((s) => s.id == cleanId);
       _allEmployeesSnapshot.removeWhere((s) => s.id == cleanId);
+      apiAttendanceRecords.removeWhere((a) => a.staffId == cleanId);
+      apiTodayAttendanceRecords.removeWhere((a) => a.staffId == cleanId);
+      attendanceList.removeWhere((a) => a.staffId == cleanId);
       employeeTotal = (employeeTotal - 1).clamp(0, 9999999);
       await loadEmployeeDirectory();
       if (ApiService.hasToken) {
@@ -7544,6 +7547,21 @@ class HRProvider extends ChangeNotifier {
     }).toList();
   }
 
+  bool _isActiveAttendanceEmployee(Attendance a) {
+    final knownStaff = employeeDirectory.isNotEmpty
+        ? employeeDirectory
+        : (staffList.isNotEmpty ? staffList : _allEmployeesSnapshot);
+    if (knownStaff.isEmpty) return true;
+    for (final s in knownStaff) {
+      if (a.matchesStaff(s)) {
+        return !s.isDeleted &&
+            !s.isDeactivated &&
+            s.status.toLowerCase() != 'inactive';
+      }
+    }
+    return !hasLoadedApiEmployees;
+  }
+
   List<Attendance> get filteredAttendanceList {
     if (attendanceStatusFilter.trim().toLowerCase() == 'not checked in') {
       if (hasLoadedApiEmployees ||
@@ -7583,7 +7601,11 @@ class HRProvider extends ChangeNotifier {
               attendanceWorkModeFilter.toLowerCase();
         }
 
-        return matchesQuery && matchesDept && matchesStatus && matchesWorkMode;
+        return _isActiveAttendanceEmployee(a) &&
+            matchesQuery &&
+            matchesDept &&
+            matchesStatus &&
+            matchesWorkMode;
       }).toList();
     }
 
