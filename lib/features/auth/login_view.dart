@@ -327,45 +327,8 @@ class _LoginViewState extends State<LoginView> {
                 ),
                 const SizedBox(height: 20),
 
-                // i) PASSWORD label row: label left, "Forgot password?" flush right
-                Row(
-                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                  crossAxisAlignment: CrossAxisAlignment.center,
-                  children: [
-                    // Flexible so a very narrow screen shrinks the label
-                    // instead of overflowing; the link always stays flush right.
-                    const Flexible(child: _FieldLabel('PASSWORD*')),
-                    const SizedBox(width: 12),
-                    TextButton(
-                      onPressed: () {
-                        ScaffoldMessenger.of(context).showSnackBar(
-                          const SnackBar(
-                            content: Text(
-                              'Please contact your HR administrator to reset your password.',
-                              style: TextStyle(fontFamily: 'Plus Jakarta Sans'),
-                            ),
-                            duration: Duration(seconds: 2),
-                            behavior: SnackBarBehavior.floating,
-                          ),
-                        );
-                      },
-                      style: TextButton.styleFrom(
-                        padding: EdgeInsets.zero,
-                        minimumSize: Size.zero,
-                        tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                        foregroundColor: const Color(0xFF6B7280),
-                        textStyle: const TextStyle(
-                          fontFamily: 'Plus Jakarta Sans',
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          height: 1.2,
-                          fontFamilyFallback: _fontFallback,
-                        ),
-                      ),
-                      child: const Text('Forgot password?'),
-                    ),
-                  ],
-                ),
+                // i) PASSWORD label
+                const _FieldLabel('PASSWORD*'),
                 const SizedBox(height: 8),
 
                 // k) Password

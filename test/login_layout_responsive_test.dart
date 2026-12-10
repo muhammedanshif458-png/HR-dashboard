@@ -70,13 +70,13 @@ void main() {
     final heading = tester.getRect(find.text('Welcome back'));
     final emailLabel = tester.getRect(find.text('EMAIL*'));
     final passwordLabel = tester.getRect(find.text('PASSWORD*'));
-    final forgot = tester.getRect(find.widgetWithText(TextButton, 'Forgot password?'));
+    expect(find.text('Forgot password?'), findsNothing);
     final logoRect = tester.getRect(logo());
 
     for (final r in [password, button, heading, emailLabel, passwordLabel]) {
       expect(r.left, moreOrLessEquals(email.left, epsilon: 0.5));
     }
-    for (final r in [password, button, forgot]) {
+    for (final r in [password, button]) {
       expect(r.right, moreOrLessEquals(email.right, epsilon: 0.5));
     }
     expect(email.width, lessThanOrEqualTo(420));
